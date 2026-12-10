@@ -11,7 +11,7 @@ import {
   enableTabBadge,
 } from '@mygame/sdk';
 import { resolveInvite } from './net/inviteClient.js';
-import { routeToInvite } from './platform/inviteRouting.js';
+import { canJoinGame, routeToInvite } from './platform/inviteRouting.js';
 import { applyGameStatusOverrides } from './platform/games.js';
 import { AuthScreen } from './screens/AuthScreen.js';
 import { HubScreen } from './screens/HubScreen.js';
@@ -24,11 +24,7 @@ const PLATFORM_SETTINGS_CACHE_KEY = 'mygame:platformSettings';
 /** Apply admin-controlled platform settings (game-status overrides + custom notification sounds).
  *  Used for both the instantly-applied cached copy and the fresh network copy. */
 const applyPlatformSettings = (s: Record<string, string>): void => {
-  try {
-    if (s.game_status_overrides) applyGameStatusOverrides(JSON.parse(s.game_status_overrides) as Record<string, string>);
-  } catch {
-    /* malformed override JSON — ignore */
-  }
+  applyGameStatusOverrides(s.game_status_overrides);
   setCustomSound('message', s.sound_message || null);
   setCustomSound('call', s.sound_call || null);
   setCustomSound('achievement', s.sound_achievement || null);
@@ -40,11 +36,11 @@ const applyPlatformSettings = (s: Record<string, string>): void => {
  *   logged in      -> HubScreen (the launcher/library; each game opens on its own origin)
  *
  * The social and chat connections (game-agnostic friends/presence/DMs) open once we have an account.
- * Overlay primitives (toasts, context menu, chat) are rendered inside HubScreen for now; they move
- * into the self-mounting @mygame/sdk overlay in Phase 2.
+ * HubScreen renders the SDK widgets inside the hub layout.
  */
 export const App = (): JSX.Element => {
   const account = usePlatformStore((s) => s.account);
+  const accountId = account?.accountId;
   const [inviteCode] = useState(readInviteCodeFromUrl);
   const invites = useSocialStore((s) => s.invites);
   const seenInvites = useRef<Set<string>>(new Set());
@@ -96,6 +92,10 @@ export const App = (): JSX.Element => {
     for (const inv of invites) {
       if (seenInvites.current.has(inv.code)) continue;
       seenInvites.current.add(inv.code);
+      if (!canJoinGame(inv.game)) {
+        useToastStore.getState().addToast({ type: 'system', title: inv.gameName, content: 'Игра пока недоступна.' });
+        continue;
+      }
       useToastStore.getState().addToast({
         type: 'invite',
         title: `${inv.inviterName} зовёт в игру`,
@@ -112,7 +112,7 @@ export const App = (): JSX.Element => {
   }, [invites]);
 
   useEffect(() => {
-    if (account) {
+    if (accountId) {
       void useSocialStore.getState().connect();
       void useChatStore.getState().connect();
       // Portable calls: the hub never calls mygame.init(), so trigger the post-navigation call
@@ -122,14 +122,14 @@ export const App = (): JSX.Element => {
       useSocialStore.getState().disconnect();
       useChatStore.getState().disconnect();
     }
-  }, [account?.accountId]);
+  }, [accountId]);
 
   // Revive the sockets when the tab comes back to the foreground or the network returns — a phone
   // that slept for a while kills the websockets, and socket.io's own reconnect reuses the stale
   // (15-min) access token so it can't re-auth. connect() mints a fresh token and a fresh socket, so
   // the user never has to reload. Idempotent — connect() no-ops while already connected.
   useEffect(() => {
-    if (!account) return;
+    if (!accountId) return;
     const revive = (): void => {
       if (document.visibilityState !== 'visible') return;
       if (useSocialStore.getState().status !== 'connected') void useSocialStore.getState().connect();
@@ -145,18 +145,20 @@ export const App = (): JSX.Element => {
       window.removeEventListener('online', revive);
       window.removeEventListener('pageshow', revive);
     };
-  }, [account?.accountId]);
+  }, [accountId]);
 
   // A `?invite=CODE` deep link auto-joins once we have an account (logging in first if needed —
   // AuthScreen renders below until then). Strips the param either way so a refresh doesn't retrigger.
   useEffect(() => {
-    if (!account || !inviteCode) return;
+    if (!accountId || !inviteCode) return;
+    let active = true;
     void (async () => {
       const url = new URL(window.location.href);
       url.searchParams.delete('invite');
       window.history.replaceState({}, '', url);
 
       const invite = await resolveInvite(inviteCode);
+      if (!active) return;
       if (!invite) {
         useToastStore.getState().addToast({
           type: 'system',
@@ -168,7 +170,8 @@ export const App = (): JSX.Element => {
       }
       await routeToInvite(invite);
     })();
-  }, [account?.accountId, inviteCode]);
+    return () => { active = false; };
+  }, [accountId, inviteCode]);
 
   return account ? <HubScreen /> : <AuthScreen />;
 };

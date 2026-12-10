@@ -17,11 +17,6 @@ RUN pnpm install --frozen-lockfile
 FROM base AS webbuild
 RUN pnpm --filter @mygame/hub build
 
-# --- Static web + self-contained reverse proxy (one origin for web + auth/social/chat/community + lobby) ---
-FROM caddy:2-alpine AS web
-COPY --from=webbuild /app/apps/hub/dist /srv/www
-COPY deploy/gamehub/Caddyfile /etc/caddy/Caddyfile
-
 # --- Build the example game SPA. Deployed behind a path on the SAME origin as the hub
 #     (mygame-quiz.ru/example-game/, see deploy/gamehub/Caddyfile) — Vite needs that base path baked
 #     in (VITE_BASE_PATH) so asset URLs resolve correctly; same-origin also means the SDK's own
@@ -34,7 +29,20 @@ ARG VITE_HUB_URL=
 ARG VITE_BASE_PATH=/
 ENV VITE_HUB_URL=$VITE_HUB_URL
 ENV VITE_BASE_PATH=$VITE_BASE_PATH
-RUN pnpm --filter @mygame/example-game build
+RUN pnpm --filter @mygame/example-game... run build
+
+FROM base AS islands
+ENV VITE_BASE_PATH=/islands/
+RUN pnpm --filter @mygame/islands... run build
+ENV NODE_ENV=production
+WORKDIR /app/apps/islands
+CMD ["pnpm", "start"]
+
+# --- Static web + self-contained reverse proxy (one origin for web + auth/social/chat/community + lobby) ---
+FROM caddy:2-alpine AS web
+COPY --from=webbuild /app/apps/hub/dist /srv/www
+COPY --from=islands /app/apps/islands/dist /srv/islands
+COPY deploy/gamehub/Caddyfile /etc/caddy/Caddyfile
 
 # --- Static file server for the example game. No reverse proxy needed on its own port: reached via
 #     the gateway's path-route (deploy/gamehub/Caddyfile strips the /example-game/ prefix before

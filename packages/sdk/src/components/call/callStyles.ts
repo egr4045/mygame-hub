@@ -14,7 +14,7 @@ export const palette = {
   stage: mg.stage,
   tileBg: mg.tile,
   tileBgAlt: mg.tileAlt,
-  panel: 'rgba(17,20,27,0.92)',
+  panel: mg.surface,
   border: mg.border,
   accent: mg.positive,
   /** active-speaker highlight */

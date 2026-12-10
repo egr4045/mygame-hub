@@ -1,0 +1,9 @@
+[Unit]
+Description=GAMEHUB resource limits on the shared server
+[Slice]
+CPUWeight=25
+CPUQuota=65%
+MemoryHigh=300M
+MemoryMax=350M
+MemorySwapMax=350M
+TasksMax=240

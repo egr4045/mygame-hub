@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { RoomContext, RoomAudioRenderer } from '@livekit/components-react';
+import { CallRecovery } from './CallRecovery.js';
+import { CallInputStatus } from './CallInputStatus.js';
+import { CameraWait } from './CameraWait.js';
 import { useChatStore } from '../../state/chatStore.js';
 import { useCallStore, getCallRoom } from '../../state/callStore.js';
 import { useSocialStore } from '../../state/socialStore.js';
@@ -43,6 +46,7 @@ export const CallView = (): JSX.Element | null => {
   const embedded = useCallStore((s) => s.embedded);
 
   const [surfaceMode, setSurfaceMode] = useState<'docked' | 'expanded'>('docked');
+  const [mobileMinimized, setMobileMinimized] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const isMobile = useIsMobile();
   const [pinnedKey, setPinnedKey] = useState<string | null>(null);
@@ -52,7 +56,7 @@ export const CallView = (): JSX.Element | null => {
   // Persisted across calls (useFloatingWindow, key 'callDock') — a window the user parked somewhere
   // stays there; only the surface mode resets per call.
   const vp = useViewport();
-  const expandedSurface = isFullscreen || surfaceMode === 'expanded' || isMobile; // phones: always full-screen
+  const expandedSurface = isFullscreen || (isMobile ? !mobileMinimized : surfaceMode === 'expanded');
   const { pos: dockPosition, handleProps: dockHandle } = useFloatingWindow({
     key: 'callDock',
     anchor: 'top-left',
@@ -66,6 +70,7 @@ export const CallView = (): JSX.Element | null => {
   useEffect(() => {
     setPinnedKey(null);
     setSurfaceMode('docked');
+    setMobileMinimized(false);
   }, [currentKey]);
 
   useEffect(() => {
@@ -80,14 +85,19 @@ export const CallView = (): JSX.Element | null => {
   const room = getCallRoom();
   const connected = mediaStatus === 'connected' && !!room;
 
-  // The host game renders call video itself — keep only the audio pipeline (and its remote-volume
-  // plumbing) mounted, zero chrome.
+  // Games own their video and call controls. Keep the device status and recovery actions accessible.
   if (embedded) {
-    return connected ? (
-      <RoomContext.Provider key={currentKey ?? 'embedded'} value={room}>
-        <RoomAudioRenderer />
-      </RoomContext.Provider>
-    ) : null;
+    return (
+      <div style={{ position: 'fixed', top: 'max(8px, env(safe-area-inset-top))', right: 8,
+        maxWidth: 'min(320px, 85vw)', zIndex: mgZ.call, background: palette.panel,
+        borderRadius: 8, color: palette.text, pointerEvents: 'auto' }}>
+        {connected ? <RoomContext.Provider key={currentKey ?? 'embedded'} value={room}>
+          <CallInputStatus embedded />
+          <CallRecovery room={room} />
+          <RoomAudioRenderer />
+        </RoomContext.Provider> : <CameraWait />}
+      </div>
+    );
   }
 
   const conversationId = mediaConversationId ?? activeCall?.conversationId ?? null;
@@ -126,11 +136,11 @@ export const CallView = (): JSX.Element | null => {
   const toggleFullscreen = () => {
     const el = containerRef.current;
     if (!el) return;
-    if (document.fullscreenElement) void document.exitFullscreen();
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     else el.requestFullscreen?.().catch(() => setSurfaceMode('expanded'));
   };
 
-
+  const compact = isMobile && mobileMinimized && !isFullscreen;
   const expanded = expandedSurface;
   const pos = dockPosition;
   const containerStyle = expanded
@@ -149,10 +159,10 @@ export const CallView = (): JSX.Element | null => {
       }
     : {
         position: 'fixed' as const,
-        left: pos.x,
-        top: pos.y,
-        width: Math.min(DOCK_W, vp.w - 16),
-        height: Math.min(DOCK_H, vp.h - 16),
+        left: compact ? 8 : pos.x,
+        top: compact ? 'max(8px, env(safe-area-inset-top))' : pos.y,
+        width: Math.min(compact ? 220 : DOCK_W, vp.w - 16),
+        height: compact ? 'auto' : Math.min(DOCK_H, vp.h - 16),
         zIndex: mgZ.call,
         pointerEvents: 'auto' as const,
         display: 'flex',
@@ -172,7 +182,7 @@ export const CallView = (): JSX.Element | null => {
 
   const topBar = (
     <div
-      onPointerDown={dockHandle.onPointerDown}
+      onPointerDown={compact ? undefined : dockHandle.onPointerDown}
       style={{
         flexShrink: 0,
         height: 40,
@@ -182,7 +192,7 @@ export const CallView = (): JSX.Element | null => {
         padding: '0 10px',
         background: palette.tileBgAlt,
         color: palette.text,
-        ...dockHandle.style,
+        ...(compact ? {} : dockHandle.style),
       }}
     >
       <span style={{ fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -192,17 +202,21 @@ export const CallView = (): JSX.Element | null => {
         {connected && (
           <>
             {expanded ? (
-              <button onClick={() => setSurfaceMode('docked')} style={chromeButton} title="Свернуть" aria-label="Свернуть окно звонка">
+              <button onClick={() => {
+                if (isFullscreen) void document.exitFullscreen().catch(() => {});
+                if (isMobile) setMobileMinimized(true);
+                else setSurfaceMode('docked');
+              }} style={chromeButton} title="Свернуть" aria-label="Свернуть окно звонка">
                 ⤡
               </button>
             ) : (
-              <button onClick={() => setSurfaceMode('expanded')} style={chromeButton} title="Развернуть" aria-label="Развернуть окно звонка">
+              <button onClick={() => isMobile ? setMobileMinimized(false) : setSurfaceMode('expanded')} style={chromeButton} title="Развернуть" aria-label="Развернуть окно звонка">
                 ⤢
               </button>
             )}
-            <button onClick={toggleFullscreen} style={chromeButton} title="На весь экран" aria-label="На весь экран">
+            {!compact && document.fullscreenEnabled && <button onClick={toggleFullscreen} style={chromeButton} title="На весь экран" aria-label="На весь экран">
               {isFullscreen ? '🡼' : '⛶'}
-            </button>
+            </button>}
           </>
         )}
       </div>
@@ -214,9 +228,12 @@ export const CallView = (): JSX.Element | null => {
       {topBar}
       {connected ? (
         <RoomContext.Provider key={currentKey ?? 'call'} value={room}>
-          <ConnectionBanner />
-          <CallStage nameFor={nameFor} myIdentity={myIdentity} pinnedKey={pinnedKey} onPin={setPinnedKey} />
-          <ControlBar />
+          {!compact && <>
+            <ConnectionBanner />
+            <CallRecovery room={room} />
+            <CallStage nameFor={nameFor} myIdentity={myIdentity} pinnedKey={pinnedKey} onPin={setPinnedKey} />
+            <ControlBar />
+          </>}
           <RoomAudioRenderer />
         </RoomContext.Provider>
       ) : (

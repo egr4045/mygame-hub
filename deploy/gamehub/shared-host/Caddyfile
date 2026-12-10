@@ -1,0 +1,87 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+(hub) {
+	encode gzip
+	@auth path /auth/*
+	handle @auth {
+		reverse_proxy auth:8081
+	}
+	@social path /social.io/* /invite/*
+	handle @social {
+		reverse_proxy social:8083
+	}
+	@chat path /chat.io/* /chat/*
+	handle @chat {
+		reverse_proxy chat:8084
+	}
+	handle /community/* {
+		reverse_proxy community:8085
+	}
+	handle_path /gamehub-livekit/* {
+		reverse_proxy livekit:7880
+	}
+	@svoyakLanding {
+		method GET HEAD
+		path /svoyak/
+	}
+	forward_auth @svoyakLanding orchestrator:8090 {
+		method POST
+		uri /games/svoyak/enter?
+		header_up X-Forwarded-Uri /svoyak/
+	}
+	@unavailable path /cards /cards/* /cards-io /cards-io/* /socket.io /socket.io/* /civa /civa/* /leaders /leaders/* /twilight /twilight/* /example-game /example-game/*
+	handle @unavailable {
+		respond 404
+	}
+	redir /admin /admin/ 308
+	handle_path /admin/* {
+		root * /srv/admin
+		try_files {path} /index.html
+		file_server
+	}
+	handle_path /orchestrator/* {
+		reverse_proxy orchestrator:8090
+	}
+	redir /svoyak /svoyak/ 308
+	handle_path /svoyak/* {
+		reverse_proxy svoyak:8089
+	}
+	redir /islands /islands/ 308
+	handle_path /islands/* {
+		@table path /api/* /metrics
+		handle @table {
+			reverse_proxy islands:5220
+		}
+		handle {
+			root * /srv/islands
+			file_server
+		}
+	}
+	handle {
+		root * /srv/hub
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+mygame-quiz.ru, :8088 {
+	import hub
+}
+www.mygame-quiz.ru {
+	redir https://mygame-quiz.ru{uri} 308
+}
+turn.mygame-quiz.ru {
+	tls {
+		issuer acme {
+			disable_tlsalpn_challenge
+		}
+	}
+	respond 404
+}

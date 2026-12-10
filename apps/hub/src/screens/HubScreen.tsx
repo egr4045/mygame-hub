@@ -1,11 +1,11 @@
+import { Bell, Settings, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { social } from '@mygame/protocol';
 import { usePlatformStore } from '../platform/platformStore.js';
 import { GAMES, type GameInfo } from '../platform/games.js';
 import { LibrarySidebar } from '../components/LibrarySidebar.js';
 import { GameDetailsView, type GameDetailsTab } from '../components/GameDetailsView.js';
 import { enterAndPlayGame } from '../platform/enterGameFlow.js';
-import { routeToInvite, routeToRoom } from '../platform/inviteRouting.js';
+import { canJoinGame, joinFriendActivity, routeCallInvite, routeToInvite } from '../platform/inviteRouting.js';
 import { loadSession } from '@mygame/sdk';
 import { useSocialStore } from '@mygame/sdk';
 import { ProfileView } from '../components/ProfileView.js';
@@ -17,12 +17,10 @@ import { ToastContainer } from '@mygame/sdk';
 import { useMenuStore } from '@mygame/sdk';
 import { useToastStore } from '@mygame/sdk';
 import { createSuggestion } from '@mygame/sdk';
-import { PermissionsModal, usePermissionsModal } from '@mygame/sdk';
+import { PermissionsModal } from '@mygame/sdk';
 import { NotificationCenter, useNotificationUnreadCount } from '@mygame/sdk';
 import { useIsMobile } from '../platform/useIsMobile.js';
 import { MobileHub } from '../mobile/MobileHub.js';
-
-const PERMS_PROMPT_KEY = 'mygame.permsPromptSeen';
 
 /** execCommand-based copy for browsers/contexts where navigator.clipboard is unavailable or denied. */
 const copyViaTextarea = (text: string): boolean => {
@@ -50,18 +48,6 @@ const copyViaTextarea = (text: string): boolean => {
  */
 export const HubScreen = (): JSX.Element => {
   const isMobile = useIsMobile();
-
-  // First entry: offer the permissions/devices window once (closable, reopenable from settings).
-  // Replaces the old auto-shown Telegram-link modal — TG linking still lives in the profile.
-  useEffect(() => {
-    try {
-      if (localStorage.getItem(PERMS_PROMPT_KEY) === '1') return;
-      localStorage.setItem(PERMS_PROMPT_KEY, '1');
-    } catch {
-      return; // no storage — don't risk nagging on every load
-    }
-    usePermissionsModal.getState().show();
-  }, []);
 
   return (
     <>
@@ -121,13 +107,6 @@ const DesktopHubScreen = (): JSX.Element => {
     enterAndPlayGame(g, selectGame);
   };
 
-  const handleJoinActivity = (f: social.Friend): void => {
-    if (!f.activity?.joinable || !f.activity.room) return;
-    const game = GAMES.find((g) => g.id === f.activity!.game);
-    if (!game) return;
-    void routeToRoom(game, f.activity.room, 'player');
-  };
-
   const openDiscussions = (g: GameInfo): void => {
     setViewedGameId(g.id);
     setGameDetailsTab('discussions');
@@ -148,13 +127,14 @@ const DesktopHubScreen = (): JSX.Element => {
         ]);
       }}
     >
-      {/* Global Steam-like Nav Bar */}
-      <div style={{ background: 'var(--c-panel-deep)', display: 'flex', flexDirection: 'column' }}>
-
-        {/* Top Row (System) */}
-        <div style={{ height: 40, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', padding: '0 16px', fontSize: '11px', borderBottom: '1px solid var(--c-panel-border)' }}>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+      <header className="hub-header">
+        <span className="hub-wordmark">GAMEHUB</span>
+        <nav className="hub-main-nav" aria-label="Разделы хаба">
+          <NavTab label="Библиотека" active={activeTab === 'library'} onClick={() => setActiveTab('library')} />
+          <NavTab label="Связь с автором" active={activeTab === 'contact'} onClick={() => setActiveTab('contact')} />
+          <NavTab label="Профиль" active={activeTab === 'profile'} onClick={() => setActiveTab('profile')} />
+        </nav>
+          <div className="hub-header-tools">
             {/* Bell + settings as one control group. The bell owns notifications (and, inside its
                 panel, the notification prefs); this gear is hub-wide settings — two separate doors,
                 which is the whole point of splitting them. */}
@@ -170,7 +150,7 @@ const DesktopHubScreen = (): JSX.Element => {
                   setSettingsTab(null);
                 }}
               >
-                🔔
+                <Bell size={17} aria-hidden="true" />
                 {notificationCount > 0 && (
                   <span className="hub-topbtn-badge">{notificationCount > 99 ? '99+' : notificationCount}</span>
                 )}
@@ -188,17 +168,17 @@ const DesktopHubScreen = (): JSX.Element => {
                   setBellOpen(false);
                 }}
               >
-                <span className="hub-gear-glyph">⚙️</span>
+                <Settings className="hub-gear-glyph" size={17} aria-hidden="true" />
               </button>
             </div>
 
-            {/* Profile Menu */}
-            <div
-              style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
+            {/* Profile menu */}
+            <button type="button" className="hub-account" aria-label="Меню аккаунта"
               onClick={(e) => {
                 e.stopPropagation();
                 const myCode = loadSession()?.friendCode ?? me?.accountId ?? account?.accountId ?? null;
-                openMenu(e.clientX, e.clientY + 20, [
+                const anchor = e.currentTarget.getBoundingClientRect();
+                openMenu(anchor.left, anchor.bottom + 5, [
                   { label: '⚙️ Настройки Хаба', action: () => setSettingsTab('account') },
                   {
                     label: '🔗 Скопировать код друга',
@@ -219,41 +199,28 @@ const DesktopHubScreen = (): JSX.Element => {
                 {me?.avatarIcon ? (
                   <img src={me.avatarIcon} alt="avatar" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 ) : (
-                  <span style={{ fontSize: 14, color: 'var(--c-text-muted)' }}>👤</span>
+                  <UserRound size={15} aria-hidden="true" />
                 )}
               </div>
-            </div>
+            </button>
           </div>
-        </div>
+      </header>
 
-        {/* Main Nav Row */}
-        <div className="mobile-nav" style={{ height: 64, display: 'flex', alignItems: 'center', padding: '0 24px', gap: 32, overflowX: 'auto', whiteSpace: 'nowrap' }}>
-          <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--c-text-primary)', letterSpacing: 2, marginRight: 24 }}>GAMEHUB</div>
-          <NavTab label="БИБЛИОТЕКА" active={activeTab === 'library'} onClick={() => setActiveTab('library')} />
-          <NavTab label="СВЯЗЬ С АВТОРОМ" active={activeTab === 'contact'} onClick={() => setActiveTab('contact')} />
-          <NavTab label={me?.displayName?.toUpperCase() || 'ПРОФИЛЬ'} active={activeTab === 'profile'} onClick={() => setActiveTab('profile')} />
-        </div>
+      <div key={activeTab} className="hub-section-motion">
+        {activeTab === 'library' && (
+          <div className="mobile-split-view" style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+            <LibrarySidebar
+              selectedGameId={viewedGameId}
+              onSelectGame={setViewedGameId}
+              onPlay={handlePlay}
+              onOpenDiscussions={openDiscussions}
+            />
+            <GameDetailsView key={viewedGame?.id} game={viewedGame} onSelectGame={setViewedGameId} onPlay={handlePlay} activeTab={gameDetailsTab} onTabChange={setGameDetailsTab} />
+          </div>
+        )}
+        {activeTab === 'contact' && <ContactAuthorView />}
+        {activeTab === 'profile' && <ProfileView />}
       </div>
-
-      {activeTab === 'library' && (
-        <div className="mobile-split-view" style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-          <LibrarySidebar
-            selectedGameId={viewedGameId}
-            onSelectGame={setViewedGameId}
-            onPlay={handlePlay}
-            onOpenDiscussions={openDiscussions}
-          />
-          <GameDetailsView game={viewedGame} onPlay={handlePlay} activeTab={gameDetailsTab} onTabChange={setGameDetailsTab} />
-        </div>
-      )}
-
-      {activeTab === 'contact' && (
-        <ContactAuthorView />
-      )}
-
-      {activeTab === 'profile' && (
-        <ProfileView />
-      )}
 
       {showLogoutConfirm && (
         <div className="hub-modal-scrim" style={{ zIndex: 1000 }}>
@@ -278,19 +245,20 @@ const DesktopHubScreen = (): JSX.Element => {
 
       {/* Anchored under the bell in the 40px system row. Routing into a room is ours, not the SDK's. */}
       <NotificationCenter
+        canJoinGame={canJoinGame}
         open={bellOpen}
         onClose={() => setBellOpen(false)}
-        anchor={{ top: 44, right: 16 }}
+        anchor={{ top: 60, right: 16 }}
         onOpenInvite={(code) => {
           const inv = useSocialStore.getState().invites.find((i) => i.code === code);
           if (inv) void routeToInvite(inv);
         }}
         onOpenSettings={() => setSettingsTab('notifications')}
       />
-      <FriendsWidget onJoinActivity={handleJoinActivity} />
+      <FriendsWidget onJoinActivity={joinFriendActivity} canJoinGame={canJoinGame} />
       <ChatWidget hideLauncher />
       <CallView />
-      <GameInviteModal />
+      <GameInviteModal onJoin={routeCallInvite} canJoinGame={canJoinGame} />
       <ContextMenu />
       <ToastContainer />
       </div>
@@ -299,21 +267,12 @@ const DesktopHubScreen = (): JSX.Element => {
 };
 
 const NavTab = ({ label, active, onClick }: { label: string, active: boolean, onClick: () => void }) => (
-  <div
+  <button type="button" aria-current={active ? 'page' : undefined}
     onClick={onClick}
-    className="hub-row-hover"
-    style={{
-      fontSize: '20px',
-      fontWeight: 600,
-      color: active ? 'var(--c-accent)' : 'var(--c-text-primary)',
-      cursor: 'pointer',
-      borderBottom: active ? '3px solid var(--c-accent)' : '3px solid transparent',
-      paddingBottom: 4,
-      transition: 'color var(--motion-fast)'
-    }}
+    className="hub-nav-tab"
   >
     {label}
-  </div>
+  </button>
 );
 
 const ContactAuthorView = (): JSX.Element => {

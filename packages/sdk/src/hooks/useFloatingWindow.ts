@@ -11,7 +11,7 @@
  * against the *current* viewport on every load and every viewport change, so a stale stored value
  * can never strand a widget off-screen.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { getViewport, useViewport, type Viewport } from './useViewport.js';
 import { loadJson, saveJson, removeKey } from '../utils/storage.js';
@@ -110,10 +110,7 @@ export const useFloatingWindow = (opts: FloatingWindowOptions): FloatingWindowAp
 
   // Render position: derived, re-clamped against the LIVE viewport every render/resize.
   const size = getSize();
-  const pos = useMemo(
-    () => clampPos(fromAnchored(stored, anchor, size, vp), size, vp, minVisible, margin),
-    [stored, anchor, size.w, size.h, vp, minVisible, margin],
-  );
+  const pos = clampPos(fromAnchored(stored, anchor, size, vp), size, vp, minVisible, margin);
 
   const commit = (p: Point, save: boolean): void => {
     const vpNow = getViewport();

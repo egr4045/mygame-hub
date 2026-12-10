@@ -22,9 +22,11 @@ const LAUNCHER_FALLBACK_SIZE = { w: 220, h: 44 };
 
 export const FriendsWidget = ({
   onJoinActivity,
+  canJoinGame,
 }: {
   /** See `FriendsSidebar`'s prop of the same name — only the hub passes one. */
   onJoinActivity?: ((f: social.Friend) => void) | undefined;
+  canJoinGame?: ((id: string) => boolean) | undefined;
 } = {}): JSX.Element => {
   const [isOpen, setIsOpen] = useState(false);
   const friends = useSocialStore((s) => s.friends);
@@ -83,7 +85,7 @@ export const FriendsWidget = ({
           </div>
         </div>
         <div style={{ flex: 1, position: 'relative' }}>
-          <FriendsSidebar inOverlay={true} onJoinActivity={onJoinActivity} />
+          <FriendsSidebar inOverlay={true} onJoinActivity={onJoinActivity} canJoinGame={canJoinGame} />
         </div>
       </div>
 

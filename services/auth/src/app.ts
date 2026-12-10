@@ -186,6 +186,11 @@ async function handle(
     return;
   }
 
+  if (method === 'GET' && url === '/auth/methods') {
+    send(res, 200, { telegram: Boolean(deps.telegram) });
+    return;
+  }
+
   if (url === '/health' || url === '/ready') {
     send(res, 200, { status: 'ok', service: 'auth', now: deps.clock.now() });
     return;
@@ -289,8 +294,8 @@ async function handle(
       const accessToken = await deps.auth.signAccess(account.id, account.displayName);
       send(res, 200, { accessToken });
     } catch (err) {
-      const reason = err instanceof TokenError ? err.reason : 'invalid';
-      send(res, 401, { code: 'unauthorized', message: `refresh ${reason}` });
+      if (!(err instanceof TokenError)) throw err;
+      send(res, 401, { code: 'unauthorized', message: `refresh ${err.reason}` });
     }
     return;
   }
@@ -583,7 +588,7 @@ async function handle(
   }
 
   // Change the caller's own password. No session revocation exists on this platform (JWTs are
-  // stateless, signature+expiry only — a known gap, see docs/STATUS.md), so already-issued access/
+  // stateless, signature+expiry only — a known gap), so already-issued access/
   // refresh tokens on other devices stay valid until they naturally expire; this only affects future logins.
   if (method === 'PUT' && url === '/auth/profile/password') {
     const claims = await requireAccount(req, res, deps);

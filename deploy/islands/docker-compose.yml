@@ -1,0 +1,21 @@
+services:
+  islands:
+    image: gamehub-islands:latest
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET for GAMEHUB}
+      JWT_ISSUER: ${JWT_ISSUER:-gamehub}
+      ISLANDS_DATA: /data
+    volumes:
+      - island-rooms:/data
+    networks:
+      - gamehub-net
+    restart: unless-stopped
+    logging:
+      options:
+        max-size: '10m'
+        max-file: '3'
+volumes:
+  island-rooms:
+networks:
+  gamehub-net:
+    external: true

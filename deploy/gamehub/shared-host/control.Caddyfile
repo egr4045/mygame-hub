@@ -1,0 +1,25 @@
+{
+	admin off
+	auto_https off
+}
+
+(game) {
+	@{args[0]}_{args[1]} {
+		method POST
+		path /{args[0]}/{args[1]}
+	}
+	handle @{args[0]}_{args[1]} {
+		rewrite * /containers/gamehub-{args[0]}-1/{args[1]}?
+		reverse_proxy unix//var/run/docker.sock {
+			header_up Host localhost
+		}
+	}
+}
+
+:8080 {
+	import game svoyak start
+	import game svoyak stop
+	import game islands start
+	import game islands stop
+	respond 404
+}

@@ -7,7 +7,7 @@
 > diplomacy) used to also live in `@mygame/shared-types`, from when this repo was still a fork of
 > CIVA's own before the platform/game split — removed 2026-07-16 once confirmed the platform itself
 > never used them (not moved anywhere; CIVA's next implementation starts over). This document is now
-> their only home. For the platform, see `STATUS.md` / `ARCHITECTURE.md`.
+> their only home. For the platform, see `ARCHITECTURE.md`.
 
 This is the agreed design after the criteria review. It is the source of truth for balance intent;
 numbers live in `packages/game-config` (in the game's repo).

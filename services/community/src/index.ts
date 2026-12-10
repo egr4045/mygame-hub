@@ -7,7 +7,7 @@ import { createAuthCore } from '@mygame/auth-core';
 import { createPool, runMigrations, type Pool } from '@mygame/platform-db';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
-import { createConsoleLogger } from './logger.js';
+import { createConsoleLogger } from '@mygame/shared-types';
 import { createMemoryCommunityStore, type CommunityStore } from './store.js';
 import { createPgCommunityStore } from './pgStore.js';
 import { createAdminCheck } from './adminCheck.js';

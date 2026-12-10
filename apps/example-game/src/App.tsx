@@ -1,34 +1,27 @@
 import { useEffect, useState } from 'react';
-import { mygame, type MygameAccount } from '@mygame/sdk';
-import type { ChangelogEntry, DiscussionThread, GameStat } from '@mygame/protocol';
+import { mg, mygame, type MygameAccount } from '@mygame/sdk';
+import type { ChangelogEntry, DiscussionThread, GameStat } from '@mygame/sdk';
+import { Studio, studioHref, studioRoomFromUrl } from './studio/Studio.js';
 
 const GAME_ID = 'example-game';
-// Same VITE_HUB_URL baked in for mygame.init() below, if explicitly set (a deploy that puts this on
-// its own origin/port rather than a path). Otherwise: in prod this is deployed path-routed under the
-// hub's own origin (mygame-quiz.ru/example-game/) — the hub itself is right there at the origin
-// root, no port needed, no protocol mismatch possible. Dev falls back to the hub's own dev server
-// (its own port, since dev doesn't have the prod gateway's path routing) — never inherit
-// window.location.protocol there either (this app's own dev port isn't TLS-terminated).
-const HUB_ORIGIN =
-  (import.meta.env.VITE_HUB_URL as string | undefined) ??
-  (import.meta.env.DEV
-    ? `http://${typeof window !== 'undefined' ? window.location.hostname : 'localhost'}:5180`
-    : typeof window !== 'undefined'
-      ? window.location.origin
-      : '');
+const hubUrl = import.meta.env.VITE_HUB_URL;
+if (hubUrl) mygame.configure({ hubUrl });
+const HUB_ORIGIN = hubUrl || (import.meta.env.DEV
+  ? `http://${window.location.hostname}:5180`
+  : window.location.origin);
 
 const card: React.CSSProperties = {
-  background: 'rgba(255,255,255,0.03)',
-  border: '1px solid #2a3f5a',
-  borderRadius: 8,
+  background: mg.surface,
+  border: `1px solid ${mg.border}`,
+  borderRadius: mg.rMd,
   padding: 24,
 };
 
 const button: React.CSSProperties = {
-  background: '#1a9fff',
-  color: '#fff',
+  background: mg.accent,
+  color: mg.text,
   border: 'none',
-  borderRadius: 4,
+  borderRadius: mg.rSm,
   padding: '10px 20px',
   fontWeight: 600,
   cursor: 'pointer',
@@ -43,6 +36,7 @@ export const App = (): JSX.Element => {
   // already on this origin — seeding `account` from it here would let the SDK bootstrap effect
   // below fire on that stale session before the handoff below has a chance to correct it.
   const [account, setAccount] = useState<MygameAccount | null>(() => (hasPendingHandoff() ? null : mygame.auth.getAccount()));
+  const [entering, setEntering] = useState(hasPendingHandoff);
   const [displayNameInput, setDisplayNameInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -64,6 +58,8 @@ export const App = (): JSX.Element => {
     window.history.replaceState({}, '', url.toString());
     void mygame.auth.loginWithToken(pt).then((session) => {
       if (session) setAccount(mygame.auth.getAccount());
+      else setAuthError('Ссылка для входа устарела. Откройте игру из хаба ещё раз или войдите ниже.');
+      setEntering(false);
     });
   }, []);
 
@@ -72,8 +68,7 @@ export const App = (): JSX.Element => {
   // `{ hubUrl: '...' }` (e.g. via VITE_HUB_URL) so one build works against any hub.
   useEffect(() => {
     if (!account || initialized) return;
-    const hubUrl = import.meta.env.VITE_HUB_URL as string | undefined;
-    mygame.init(GAME_ID, hubUrl ? { hubUrl } : {});
+    mygame.init(GAME_ID);
     setInitialized(true);
   }, [account, initialized]);
 
@@ -138,19 +133,24 @@ export const App = (): JSX.Element => {
   };
 
   const myStat = stats.find((s) => s.gameId === GAME_ID);
+  const search = new URLSearchParams(window.location.search);
+  const studio = (search.get('studio') === '1' || !!studioRoomFromUrl(search)) && (account || !search.has('signIn'));
+
+  if (entering) return <main className="game-arrival" role="status">Входим в игру…</main>;
+  if (studio && (account || !authError)) return <Studio account={account} signIn={studioHref({ signIn: true })} />;
 
   if (!account) {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#12161d', color: '#dcdedf', fontFamily: 'system-ui, sans-serif' }}>
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: mg.surfaceDeep, color: mg.text, fontFamily: mg.font }}>
         <div style={{ ...card, width: 360, textAlign: 'center' }}>
           <h1 style={{ fontSize: 20, marginBottom: 8 }}>Example Game</h1>
-          <p style={{ color: '#8f98a0', fontSize: 13, marginBottom: 24 }}>Войдите, чтобы попробовать @mygame/sdk</p>
+          <p style={{ color: mg.textMuted, fontSize: 13, marginBottom: 24 }}>Войдите, чтобы попробовать @mygame/sdk</p>
           <input
             placeholder="Ваше имя"
             value={displayNameInput}
             onChange={(e) => setDisplayNameInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void handleLogin()}
-            style={{ width: '100%', boxSizing: 'border-box', background: '#171a21', border: '1px solid #2a3f5a', borderRadius: 4, padding: '10px 12px', color: '#fff', marginBottom: 12 }}
+            style={{ width: '100%', boxSizing: 'border-box', background: mg.surfaceDeep, border: `1px solid ${mg.border}`, borderRadius: mg.rSm, padding: '10px 12px', color: mg.text, marginBottom: 12 }}
           />
           <input
             type="password"
@@ -158,39 +158,43 @@ export const App = (): JSX.Element => {
             value={passwordInput}
             onChange={(e) => setPasswordInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void handleLogin()}
-            style={{ width: '100%', boxSizing: 'border-box', background: '#171a21', border: '1px solid #2a3f5a', borderRadius: 4, padding: '10px 12px', color: '#fff', marginBottom: 12 }}
+            style={{ width: '100%', boxSizing: 'border-box', background: mg.surfaceDeep, border: `1px solid ${mg.border}`, borderRadius: mg.rSm, padding: '10px 12px', color: mg.text, marginBottom: 12 }}
           />
-          {authError && <p style={{ color: '#e07070', fontSize: 12, marginBottom: 12 }}>{authError}</p>}
+          {authError && <p style={{ color: mg.danger, fontSize: 12, marginBottom: 12 }}>{authError}</p>}
           <div style={{ display: 'flex', gap: 8 }}>
             <button onClick={() => void handleLogin()} style={{ ...button, flex: 1 }}>Войти</button>
-            <button onClick={() => void handleRegister()} style={{ ...button, flex: 1, background: '#3d4450' }}>Регистрация</button>
+            <button onClick={() => void handleRegister()} style={{ ...button, flex: 1, background: mg.surfaceRaised }}>Регистрация</button>
           </div>
+          <a style={{ display: 'block', marginTop: 16, color: mg.accent }} href={studioHref()}>Открыть Киноклуб</a>
         </div>
       </div>
     );
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: '#12161d', color: '#dcdedf', fontFamily: 'system-ui, sans-serif', padding: '40px 5%' }}>
+    <div style={{ minHeight: '100vh', background: mg.surfaceDeep, color: mg.text, fontFamily: mg.font, padding: '40px 5%' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 32 }}>
         <div>
           <h1 style={{ fontSize: 28, margin: 0 }}>Example Game</h1>
-          <p style={{ color: '#8f98a0', fontSize: 13, margin: '4px 0 0' }}>Живой пример использования @mygame/sdk — {account.displayName}</p>
+          <p style={{ color: mg.textMuted, fontSize: 13, margin: '4px 0 0' }}>Живой пример использования @mygame/sdk — {account.displayName}</p>
         </div>
-        <a href={HUB_ORIGIN} style={{ color: '#66c0f4', fontSize: 13 }}>← Назад в Хаб</a>
+        <nav style={{ display: 'flex', gap: 16, fontSize: 13 }}>
+          <a href={studioHref()} style={{ color: mg.accent }}>Киноклуб</a>
+          <a href={HUB_ORIGIN} style={{ color: mg.accent }}>← Назад в Хаб</a>
+        </nav>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 24 }}>
         <div style={card}>
-          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: '#8f98a0', marginTop: 0 }}>Достижения</h2>
-          <p style={{ fontSize: 13, color: '#8f98a0' }}><code>mygame.achievements.grant(id)</code> — идемпотентно, тост показывается автоматически.</p>
+          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: mg.textMuted, marginTop: 0 }}>Достижения</h2>
+          <p style={{ fontSize: 13, color: mg.textMuted }}><code>mygame.achievements.grant(id)</code> — идемпотентно, тост показывается автоматически.</p>
           <button onClick={() => void handleWin()} style={button}>🏆 Одержать победу</button>
-          {wonMessage && <p style={{ fontSize: 12, color: '#5c7e10', marginTop: 12 }}>{wonMessage}</p>}
+          {wonMessage && <p style={{ fontSize: 12, color: mg.positive, marginTop: 12 }}>{wonMessage}</p>}
         </div>
 
         <div style={card}>
-          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: '#8f98a0', marginTop: 0 }}>Активность и присутствие</h2>
-          <p style={{ fontSize: 13, color: '#8f98a0' }}><code>mygame.social.setActivity(...)</code> — друзья видят, во что вы играете; хаб показывает открытые лобби.</p>
+          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: mg.textMuted, marginTop: 0 }}>Активность и присутствие</h2>
+          <p style={{ fontSize: 13, color: mg.textMuted }}><code>mygame.social.setActivity(...)</code> — друзья видят, во что вы играете; хаб показывает открытые лобби.</p>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
             <input type="checkbox" checked={joinable} onChange={(e) => toggleJoinable(e.target.checked)} />
             Открыто для друзей (комната "demo-room")
@@ -198,32 +202,32 @@ export const App = (): JSX.Element => {
         </div>
 
         <div style={card}>
-          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: '#8f98a0', marginTop: 0 }}>Чат и друзья</h2>
-          <p style={{ fontSize: 13, color: '#8f98a0' }}>Оверлей (тосты, меню, чат, друзья) монтируется сам при <code>mygame.init()</code>.</p>
+          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: mg.textMuted, marginTop: 0 }}>Чат и друзья</h2>
+          <p style={{ fontSize: 13, color: mg.textMuted }}>Оверлей (тосты, меню, чат, друзья) монтируется сам при <code>mygame.init()</code>.</p>
           <button onClick={() => mygame.chat.open()} style={button}>💬 Открыть чат</button>
         </div>
 
         <div style={card}>
-          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: '#8f98a0', marginTop: 0 }}>Время в игре</h2>
-          <p style={{ fontSize: 13, color: '#8f98a0' }}><code>mygame.init()</code> уже отправляет heartbeat каждые ~30с, пока вкладка открыта.</p>
+          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: mg.textMuted, marginTop: 0 }}>Время в игре</h2>
+          <p style={{ fontSize: 13, color: mg.textMuted }}><code>mygame.init()</code> уже отправляет heartbeat каждые ~30с, пока вкладка открыта.</p>
           <div style={{ fontSize: 20, fontWeight: 700 }}>{myStat?.secondsPlayed ?? 0} сек</div>
         </div>
 
         <div style={card}>
-          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: '#8f98a0', marginTop: 0 }}>Ченжлог</h2>
-          <p style={{ fontSize: 13, color: '#8f98a0' }}><code>mygame.community.getChangelog()</code></p>
+          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: mg.textMuted, marginTop: 0 }}>Ченжлог</h2>
+          <p style={{ fontSize: 13, color: mg.textMuted }}><code>mygame.community.getChangelog()</code></p>
           {changelog.length === 0 ? (
-            <div style={{ fontSize: 13, color: '#6c7784' }}>Пока пусто.</div>
+            <div style={{ fontSize: 13, color: mg.textMuted }}>Пока пусто.</div>
           ) : (
             changelog.map((e) => <div key={e.id} style={{ fontSize: 13, marginBottom: 8 }}>{e.version}: {e.title}</div>)
           )}
         </div>
 
         <div style={card}>
-          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: '#8f98a0', marginTop: 0 }}>Обсуждения</h2>
-          <p style={{ fontSize: 13, color: '#8f98a0' }}><code>mygame.community.getThreads()</code></p>
+          <h2 style={{ fontSize: 14, textTransform: 'uppercase', color: mg.textMuted, marginTop: 0 }}>Обсуждения</h2>
+          <p style={{ fontSize: 13, color: mg.textMuted }}><code>mygame.community.getThreads()</code></p>
           {threads.length === 0 ? (
-            <div style={{ fontSize: 13, color: '#6c7784' }}>Пока нет тем.</div>
+            <div style={{ fontSize: 13, color: mg.textMuted }}>Пока нет тем.</div>
           ) : (
             threads.map((t) => <div key={t.id} style={{ fontSize: 13, marginBottom: 8 }}>{t.title} · {t.replyCount} ответ(ов)</div>)
           )}

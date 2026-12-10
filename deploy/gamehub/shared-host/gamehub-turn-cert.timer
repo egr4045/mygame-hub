@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the GAMEHUB TURN certificate twice daily
+
+[Timer]
+OnCalendar=*-*-* 02,14:15:00
+Persistent=true
+RandomizedDelaySec=15m
+
+[Install]
+WantedBy=timers.target

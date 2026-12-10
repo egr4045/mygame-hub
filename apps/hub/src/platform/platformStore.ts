@@ -6,7 +6,9 @@
  */
 import { create } from 'zustand';
 import {
+  AuthError,
   clearSession,
+  onSessionAccountChange,
   loadSession,
   login as apiLogin,
   register as apiRegister,
@@ -80,8 +82,10 @@ export const usePlatformStore = create<PlatformState>((set, get) => ({
       const s = await apiLogin(displayName, password);
       set({ account: { accountId: s.accountId, displayName: s.displayName }, status: 'ready' });
       hydrateFavorites(set);
-    } catch (e) {
-      set({ status: 'error', error: 'Неверный логин или пароль' });
+    } catch (err) {
+      set({ status: 'error', error: err instanceof AuthError && err.status === 401
+        ? 'Неверный логин или пароль' : err instanceof AuthError && err.status === 429
+        ? 'Слишком много попыток. Попробуйте позже.' : 'Не удалось войти. Проверьте соединение и попробуйте снова.' });
     }
   },
 
@@ -91,8 +95,10 @@ export const usePlatformStore = create<PlatformState>((set, get) => ({
       const s = await apiRegister(displayName, password);
       set({ account: { accountId: s.accountId, displayName: s.displayName }, status: 'ready' });
       hydrateFavorites(set);
-    } catch (e) {
-      set({ status: 'error', error: 'Имя уже занято или ошибка регистрации' });
+    } catch (err) {
+      set({ status: 'error', error: err instanceof AuthError && err.status === 409
+        ? 'Это имя уже занято' : err instanceof AuthError && err.status === 429
+        ? 'Слишком много попыток. Попробуйте позже.' : 'Не удалось войти. Проверьте соединение и попробуйте снова.' });
     }
   },
 
@@ -161,3 +167,12 @@ export const usePlatformStore = create<PlatformState>((set, get) => ({
     if (account) set({ account: { ...account, displayName } });
   },
 }));
+
+onSessionAccountChange((accountId) => {
+  if (!accountId && usePlatformStore.getState().account) {
+    usePlatformStore.setState({
+      account: null, selectedGame: null, favoriteGameIds: [], status: 'idle',
+      error: 'Сессия завершилась. Войдите снова.',
+    });
+  }
+});

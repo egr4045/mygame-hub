@@ -1,3 +1,4 @@
+import { Bell, MessagesSquare, PanelsTopLeft, Users, UserRound, type LucideIcon } from 'lucide-react';
 /**
  * Mobile hub shell. Rendered by <HubScreen/> in place of the desktop layout when `useIsMobile()` is
  * true (see HubScreen.tsx). A full-viewport column: a slim app bar (wordmark + notifications bell +
@@ -19,17 +20,17 @@ import {
   NotificationCenter,
   useNotificationUnreadCount,
 } from '@mygame/sdk';
-import { routeToInvite } from '../platform/inviteRouting.js';
+import { canJoinGame, routeCallInvite, routeToInvite } from '../platform/inviteRouting.js';
 import { MobileGamesTab } from './MobileGamesTab.js';
 import { MobileFriendsTab } from './MobileFriendsTab.js';
 import { MobileProfileTab } from './MobileProfileTab.js';
 
 type MobileTab = 'games' | 'friends' | 'profile';
 
-const TABS: { id: MobileTab; label: string; icon: string }[] = [
-  { id: 'games', label: 'Игры', icon: '🎮' },
-  { id: 'friends', label: 'Друзья', icon: '👥' },
-  { id: 'profile', label: 'Профиль', icon: '👤' },
+const TABS: { id: MobileTab; label: string; icon: LucideIcon }[] = [
+  { id: 'games', label: 'Игры', icon: PanelsTopLeft },
+  { id: 'friends', label: 'Друзья', icon: Users },
+  { id: 'profile', label: 'Профиль', icon: UserRound },
 ];
 
 export const MobileHub = (): JSX.Element => {
@@ -50,10 +51,10 @@ export const MobileHub = (): JSX.Element => {
       <div className="mhub-root mygame-fade-in">
         {/* App bar */}
         <div className="mhub-appbar">
-          <span className="mhub-wordmark">GAMEHUB</span>
+          <span className="hub-wordmark">GAMEHUB</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <button className="mhub-iconbtn" aria-label="Мессенджер" onClick={() => useChatStore.getState().toggleChat()}>
-              💬
+              <MessagesSquare size={19} aria-hidden="true" />
               {totalUnread > 0 && <span className="mhub-badge">{totalUnread}</span>}
             </button>
             <button
@@ -64,31 +65,31 @@ export const MobileHub = (): JSX.Element => {
                 setBellOpen((o) => !o);
               }}
             >
-              🔔
+              <Bell size={18} aria-hidden="true" />
               {notificationCount > 0 && <span className="mhub-badge">{notificationCount}</span>}
             </button>
             <button className="mhub-iconbtn" aria-label="Профиль" onClick={() => setTab('profile')} style={{ overflow: 'hidden' }}>
               {me?.avatarIcon ? (
                 <img src={me.avatarIcon} alt="" style={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover' }} />
               ) : (
-                '👤'
+                <UserRound size={18} aria-hidden="true" />
               )}
             </button>
           </div>
         </div>
 
         {/* Content */}
-        <div className="mhub-content">
+        <div key={tab} className="mhub-content hub-detail-motion">
           {tab === 'games' && <MobileGamesTab />}
           {tab === 'friends' && <MobileFriendsTab />}
           {tab === 'profile' && <MobileProfileTab />}
         </div>
 
         {/* Bottom tab bar */}
-        <nav className="mhub-tabbar">
+        <nav className="mhub-tabbar" aria-label="Разделы хаба" style={{ '--tab-index': TABS.findIndex(t => t.id === tab) } as React.CSSProperties}>
           {TABS.map((t) => (
-            <button key={t.id} className="mhub-tab" data-active={tab === t.id} onClick={() => setTab(t.id)}>
-              <span className="mhub-tab-icon">{t.icon}</span>
+            <button key={t.id} className="mhub-tab" aria-current={tab === t.id ? 'page' : undefined} data-active={tab === t.id} onClick={() => setTab(t.id)}>
+              <t.icon className="mhub-tab-icon" size={19} aria-hidden="true" />
               <span>{t.label}</span>
             </button>
           ))}
@@ -98,6 +99,7 @@ export const MobileHub = (): JSX.Element => {
             intentionally omitted; the Друзья tab is its mobile replacement. */}
         {/* Full-width sheet under the app bar — 360px would overflow a phone. */}
         <NotificationCenter
+          canJoinGame={canJoinGame}
           open={bellOpen}
           onClose={() => setBellOpen(false)}
           anchor={{ top: 56, right: 8 }}
@@ -108,7 +110,7 @@ export const MobileHub = (): JSX.Element => {
         />
         <ChatWidget hideLauncher />
         <CallView />
-        <GameInviteModal />
+        <GameInviteModal onJoin={routeCallInvite} canJoinGame={canJoinGame} />
         <ContextMenu />
         <ToastContainer />
       </div>

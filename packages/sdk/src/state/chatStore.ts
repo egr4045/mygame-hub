@@ -12,7 +12,7 @@ import { config } from '../config.js';
 import { loadSession, freshAccessToken } from '../authClient.js';
 import { useToastStore } from './toastStore.js';
 import { useNotificationPrefsStore } from './notificationPrefsStore.js';
-import { useCallStore } from './callStore.js';
+import { getCallRoom, useCallStore } from './callStore.js';
 import { useSocialStore } from './socialStore.js';
 import { useMissedCallsStore } from './missedCallsStore.js';
 import { playSound, startRingtone, startRingback, stopAllCallSounds } from '../sound.js';
@@ -132,12 +132,14 @@ interface ChatState {
 }
 
 let socket: Socket | null = null;
+let connectionAttempt = 0;
 let meId: string | null = null;
 let meName: string | null = null;
 
 /** Unanswered outgoing rings auto-cancel after this long (kept below the server's own 60s ring
  *  timeout so the caller's UI resolves first — the server sweep is the authority for stragglers). */
 const RING_TIMEOUT_MS = 45_000;
+let acceptGeneration = 0;
 let ringTimer: ReturnType<typeof setTimeout> | null = null;
 const clearRingTimer = (): void => {
   if (ringTimer) {
@@ -155,19 +157,8 @@ const typingTimers = new Map<string, ReturnType<typeof setTimeout>>(); // `${con
 const TYPING_SEND_INTERVAL_MS = 2_000;
 const lastTypingSent = new Map<string, number>(); // conversationId -> last emit ms
 
-/** A message that lands in the open, *unfocused* tab is deliberately not marked read (the user isn't
- *  looking). Nothing used to un-do that once they came back, so the tab badge stayed lit while the
- *  message sat on screen. Installed once from connect(); listeners are process-lifetime, like the
- *  socket itself. */
-let focusReadInstalled = false;
-const installFocusRead = (): void => {
-  if (focusReadInstalled || typeof document === 'undefined') return;
-  focusReadInstalled = true;
-  const onBack = (): void => {
-    if (document.visibilityState === 'visible') useChatStore.getState().markActiveRead();
-  };
-  document.addEventListener('visibilitychange', onBack);
-  window.addEventListener('focus', onBack);
+const markReadOnFocus = (): void => {
+  if (document.visibilityState === 'visible') useChatStore.getState().markActiveRead();
 };
 
 const formatTime = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -246,20 +237,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   connect: async () => {
     if (socket?.connected) return;
-    installFocusRead();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', markReadOnFocus);
+      window.addEventListener('focus', markReadOnFocus);
+    }
     set({ status: 'connecting', error: null });
     const prev = loadSession();
     if (!prev) {
       set({ status: 'error', error: 'not logged in' });
       return;
     }
-    let token: string | null;
-    try {
-      token = await freshAccessToken();
-    } catch (err) {
-      set({ status: 'error', error: String(err) });
-      return;
-    }
+    const attempt = ++connectionAttempt;
+    const token = await freshAccessToken();
+    if (attempt !== connectionAttempt) return;
     if (!token) {
       set({ status: 'error', error: 'session expired' });
       return;
@@ -281,15 +271,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // A conv call's media survived a page navigation (callStore.resume()) — re-register the
       // signaling side so the server counts this device as a call participant again (the promise
       // callStore's resume() doc comment makes about us).
-      const cs = useCallStore.getState();
-      if (cs.status === 'connected' && cs.kind === 'conv' && cs.conversationId) {
-        socket?.emit(chat.C2S.callAccept, { conversationId: cs.conversationId });
-        if (!get().activeCall) {
-          set({
-            activeCall: { conversationId: cs.conversationId, type: cs.callType ?? 'audio', status: 'connected' },
-          });
-        }
-      }
+      registerConnectedConversation();
     });
     socket.on('disconnect', () => set({ status: 'connecting' }));
     socket.on('connect_error', (err: Error) => set({ status: 'error', error: err.message }));
@@ -449,13 +431,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // is now an in-call toggle — so an inbound `'screen'` ring is treated as a video call.
     socket.on(chat.S2C.callRing, (p: chat.CallRingEvent) => {
       const current = get().activeCall;
-      // Busy line: already connecting/connected to a *different* call — don't tear it down.
-      // Auto-decline the newcomer and surface a missed-call toast instead.
-      if (
-        current &&
-        current.conversationId !== p.conversationId &&
-        (current.status === 'connecting' || current.status === 'connected')
-      ) {
+      const media = useCallStore.getState();
+      if ((current && current.conversationId !== p.conversationId) ||
+          (media.status !== 'idle' && media.conversationId !== p.conversationId)) {
         socket?.emit(chat.C2S.callDecline, { conversationId: p.conversationId });
         useMissedCallsStore.getState().addMissed({
           conversationId: p.conversationId,
@@ -510,21 +488,29 @@ export const useChatStore = create<ChatState>((set, get) => ({
       });
     });
 
-    // Someone joined the call. If that's *me* (the callee's own acceptCall already handles its own
-    // transition), ignore; if it's someone else and I'm still just ringing-out, they've picked up —
-    // join the LiveKit room myself now.
+    // Answering or declining on another device also dismisses the incoming ring here.
+    const dismissIncoming = (conversationId: string): void => {
+      stopAllCallSounds();
+      closeCallNotification(conversationId);
+      set({ activeCall: null });
+    };
     socket.on(chat.S2C.callAccepted, (p: chat.CallParticipantEvent) => {
       const call = get().activeCall;
-      if (!call || call.conversationId !== p.conversationId || p.accountId === meId) return;
-      if (call.status === 'ringing-out') void get().acceptCall(p.conversationId);
+      if (!call || call.conversationId !== p.conversationId) return;
+      if (p.accountId === meId) {
+        if (call.status === 'ringing-in') dismissIncoming(p.conversationId);
+      } else if (call.status === 'ringing-out') void get().acceptCall(p.conversationId);
     });
 
-    // A 1:1 call has no one left to wait for once the other side declines — hang up for real
-    // (emits callHangup so the ephemeral server-side state clears too). A still-ringing group call
-    // (someone else already connected) is untouched.
     socket.on(chat.S2C.callDeclined, (p: chat.CallParticipantEvent) => {
       const call = get().activeCall;
-      if (call?.conversationId === p.conversationId && call.status === 'ringing-out') get().hangup();
+      if (!call || call.conversationId !== p.conversationId) return;
+      if (p.accountId === meId && call.status === 'ringing-in') dismissIncoming(p.conversationId);
+      if (call.status !== 'ringing-out') return;
+      const noOtherRings = p.remainingRinging === undefined
+        ? get().sessions.find((s) => s.id === p.conversationId)?.type === 'dm'
+        : p.remainingRinging === 0;
+      if (noOtherRings) get().hangup();
     });
 
     socket.on(chat.S2C.callEnded, (p: chat.CallEndedEvent) => {
@@ -578,6 +564,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   disconnect: () => {
+    connectionAttempt++;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', markReadOnFocus);
+      window.removeEventListener('focus', markReadOnFocus);
+    }
     socket?.close();
     socket = null;
     meId = null;
@@ -586,7 +577,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     stopAllCallSounds();
     closeAllCallNotifications();
     useCallStore.getState().leave();
-    set({ status: 'idle', sessions: [], activeCall: null, callStates: {} });
+    for (const timer of typingTimers.values()) clearTimeout(timer);
+    typingTimers.clear();
+    lastTypingSent.clear();
+    set({ status: 'idle', error: null, isOpen: false, activeChatId: null, sessions: [], typing: {}, activeCall: null, callStates: {} });
   },
 
   // Mark whatever conversation is on screen as read. Read-state is server-authoritative
@@ -767,13 +761,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   ring: (chatId, type) => {
     if (!socket?.connected) return;
-    set({ activeCall: { conversationId: chatId, type, status: 'ringing-out' } });
+    const existing = get().activeCall;
+    if ((existing && existing.conversationId !== chatId) || useCallStore.getState().status !== 'idle') {
+      useToastStore.getState().addToast({ type: 'system', title: 'Вы уже в звонке', content: 'Завершите текущий звонок, чтобы начать другой.', icon: '📞' });
+      return;
+    }
+    const outgoing: ActiveCall = { conversationId: chatId, type, status: 'ringing-out' };
+    set({ activeCall: outgoing });
+    useCallStore.getState().prepareOutgoingCamera(type === 'video' ? chatId : null);
     startRingback();
     socket.emit(chat.C2S.callRing, { conversationId: chatId, callType: type }, (ack: chat.CallAck) => {
-      if (!ack?.ok) {
+      if (!ack?.ok && get().activeCall === outgoing) {
         clearRingTimer();
         stopAllCallSounds();
-        set({ activeCall: null, error: ack?.error ?? 'call failed' });
+        useCallStore.getState().prepareOutgoingCamera(null);
+        set({ activeCall: null, error: ack?.error ?? 'Не удалось начать звонок' });
       }
     });
     clearRingTimer();
@@ -793,7 +795,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   acceptCall: async (chatId) => {
     const call = get().activeCall;
-    const type = call?.conversationId === chatId ? call.type : 'audio';
+    if (call?.conversationId === chatId && (call.status === 'connecting' || call.status === 'connected')) return;
+    const type = call?.conversationId === chatId ? call.type : (get().callStates[chatId]?.type ?? 'audio');
     clearRingTimer();
     stopAllCallSounds();
     closeCallNotification(chatId);
@@ -806,6 +809,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       },
     });
     const label = get().sessions.find((s) => s.id === chatId)?.name;
+    const answeringAttempt = ++acceptGeneration;
+    socket?.emit(chat.C2S.callAccept, { conversationId: chatId }, (ack: chat.CallAck) => {
+      if (!ack?.ok && get().activeCall?.conversationId === chatId && answeringAttempt === acceptGeneration) get().hangup();
+    });
     const ok = await useCallStore.getState().joinConversation(chatId, {
       mic: true,
       cam: type === 'video',
@@ -815,17 +822,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // Race guard: the user may have hung up (or a decline may have landed) while we were connecting —
     // in that case the freshly-joined media must not resurrect the call.
     const now = get().activeCall;
-    if (!now || now.conversationId !== chatId || now.status !== 'connecting') {
-      useCallStore.getState().leave();
-      return;
-    }
+    if (answeringAttempt !== acceptGeneration || now?.conversationId !== chatId || now.status !== 'connecting') return;
     if (!ok) {
+      socket?.emit(chat.C2S.callHangup, { conversationId: chatId });
       set({ activeCall: null, error: useCallStore.getState().error ?? 'failed to join call' });
       return;
     }
-    socket?.emit(chat.C2S.callAccept, { conversationId: chatId }, (ack: chat.CallAck) => {
-      if (!ack?.ok) get().hangup();
-    });
     set({ activeCall: { conversationId: chatId, type, status: 'connected' } });
   },
 
@@ -838,6 +840,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   hangup: () => {
+    acceptGeneration++;
     const call = get().activeCall;
     if (call) {
       socket?.emit(chat.C2S.callHangup, { conversationId: call.conversationId });
@@ -850,16 +853,54 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 }));
 
+// The socket and the resumed media can become ready in either order after navigation.
+function registerConnectedConversation(): void {
+  const { status, conversationId, callType } = useCallStore.getState();
+  if (!socket?.connected || status !== 'connected' || !conversationId) return;
+  const room = getCallRoom();
+  socket.emit(chat.C2S.callAccept, { conversationId }, (ack: chat.CallAck) => {
+    if (!ack?.ok && getCallRoom() === room) useChatStore.getState().hangup();
+  });
+  if (!useChatStore.getState().activeCall) {
+    useChatStore.setState({ activeCall: { conversationId, type: callType ?? 'audio', status: 'connected' } });
+  }
+}
+
 // Bridge for unexpected media teardown (server drop, reconnect give-up): callStore's own
 // Disconnected handler resets it to idle with an error — if signaling still shows a live conv call,
 // close that out too so the server clears its ephemeral call state. Intentional exits (hangup,
 // callEnded, the acceptCall race guard) go through `leave()`, which resets with `error: null`, so
 // they never re-enter here.
 useCallStore.subscribe((cs, prev) => {
+  if (cs.status === 'connected' && prev.status === 'connecting' && !useChatStore.getState().activeCall) {
+    registerConnectedConversation();
+  }
   if (prev.status === 'idle' || cs.status !== 'idle' || !cs.error) return;
   const call = useChatStore.getState().activeCall;
-  if (call && call.status === 'connected') {
+  if (call && call.conversationId === prev.conversationId && (call.status === 'connected' || call.status === 'connecting')) {
     socket?.emit(chat.C2S.callHangup, { conversationId: call.conversationId });
     useChatStore.setState({ activeCall: null, error: cs.error });
+  }
+  if (prev.embedded) return;
+  const retry = () => {
+    const chatState = useChatStore.getState();
+    if (useCallStore.getState().status !== 'idle' || chatState.activeCall) return;
+    if (prev.kind === 'conv' && prev.conversationId) {
+      const id = prev.conversationId;
+      if (chatState.callStates[id]?.participantIds.some((account) => account !== meId)) void chatState.acceptCall(id);
+      else chatState.ring(id, prev.callType ?? 'audio');
+    } else if (prev.kind === 'game' && prev.callKey) {
+      const [, game, ...parts] = prev.callKey.split(':');
+      if (game) void useCallStore.getState().joinGameRoom(game, parts.join(':'), { mic: false, cam: false, ...(prev.label ? { label: prev.label } : {}) });
+    }
+  };
+  useToastStore.getState().addToast({ type: 'system', title: 'Звонок прерван', content: cs.error,
+    duration: 15000, actions: [{ label: 'Подключиться снова', onClick: retry }] });
+});
+
+useChatStore.subscribe((s, prev) => {
+  const ringing = prev.activeCall;
+  if (ringing?.status === 'ringing-out' && s.activeCall?.conversationId !== ringing.conversationId) {
+    useCallStore.getState().prepareOutgoingCamera(null);
   }
 });

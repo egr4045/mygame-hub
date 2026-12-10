@@ -2,7 +2,7 @@
 import { createAuthCore } from '@mygame/auth-core';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
-import { createConsoleLogger } from './logger.js';
+import { createConsoleLogger } from '@mygame/shared-types';
 import { Orchestrator } from './orchestrator.js';
 import type { ActivityProbe, ContainerRuntime, GameStatus } from './ports.js';
 

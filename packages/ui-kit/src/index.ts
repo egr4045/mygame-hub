@@ -1,6 +1,3 @@
-/**
- * @mygame/ui-kit — design tokens now; shared React components (panels, buttons, resource
- * chips, the diplomacy widget shell) are added in Phase 1.
- */
+/** Shared design tokens for the hub and embedded games. */
 export * as tokens from './tokens.js';
 export { color, space, radius, font, zIndex, motion, shadow } from './tokens.js';

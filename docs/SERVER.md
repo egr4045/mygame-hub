@@ -1,6 +1,8 @@
 # Server infrastructure — READ THIS FIRST (humans & AI agents)
 
-Server `186.246.11.239` (Ubuntu 24.04, 4 CPU, ~8 GB RAM). It runs **three independent products**.
+GAMEHUB production moved on 2026-12-10 to the shared host `177.177.219.163`. Its dedicated service IP is `195.133.194.167`. Production files are in `/opt/gamehub`. See [the current deployment instructions](../deploy/DEPLOY.md). The following inventory describes the former host.
+
+Former server `186.246.11.239` (Ubuntu 24.04, 4 CPU, ~8 GB RAM). It runs **three independent products**.
 Do not break one while touching another.
 
 ## 🟥 Golden rules
@@ -79,7 +81,7 @@ Do not break one while touching another.
     services above, same reason as `JWT_SECRET` — `jose`'s issuer check is a hard reject on mismatch,
     so a partial rollout of a `JWT_ISSUER` change breaks cross-service token verification, not just
     client sessions. **Not** the same key as the Postgres credentials below, which are unrelated and
-    still literally `civa` (see `docs/STATUS.md`'s recent-history note on the 2026-07-16 issuer rename).
+    still literally `civa`.
   - `DATABASE_URL` — e.g. `postgres://civa:civa@postgres:5432/civa`; set identically on
     `auth`/`social`/`chat`/`community` (and `orchestrator`, read-only, just for the admin check) for
     durable state.
@@ -127,8 +129,6 @@ Check on-demand: `curl -sXPOST localhost:8088/orchestrator/games/civa/enter` the
 | (projectflow ports) | projectflow app/db | see its own compose — not this repo's concern |
 
 ## Quick orientation for an agent
-- This file is the map. The GAMEHUB repo's `docs/` has DESIGN.md (game), DEPLOY.md (ops),
-  ARCHITECTURE.md (how the platform is put together), STATUS.md (real vs. mock, start there).
 - Every service in `deploy/gamehub/docker-compose.yml` carries a `mem_limit`, added directly on the
   server — this host is shared with Leaders + projectflow, watch free RAM before raising one. Check
   `git status` there before assuming the repo and the running config match; ops changes have landed

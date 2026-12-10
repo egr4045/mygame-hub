@@ -16,29 +16,13 @@ import type {
   TitleAchievementRef,
 } from '@mygame/protocol';
 import { config } from './config.js';
+import { clearSession, loadSession, saveSession, type Session } from './session.js';
 
-export interface Session {
-  accountId: string;
-  displayName: string;
-  /** Short human-dictatable friend code (absent on sessions minted by older servers). */
-  friendCode?: string | undefined;
-  accessToken: string;
-  refreshToken: string;
+export { loadSession, saveSession, clearSession, onSessionAccountChange, type Session } from './session.js';
+
+export class AuthError extends Error {
+  constructor(public readonly status: number) { super(`Authentication failed (${status})`); }
 }
-
-const KEY = 'gamehub.session';
-
-export const loadSession = (): Session | null => {
-  try {
-    const raw = localStorage.getItem(KEY);
-    return raw ? (JSON.parse(raw) as Session) : null;
-  } catch {
-    return null;
-  }
-};
-
-export const saveSession = (s: Session): void => localStorage.setItem(KEY, JSON.stringify(s));
-export const clearSession = (): void => localStorage.removeItem(KEY);
 
 export const login = async (displayName: string, password?: string): Promise<Session> => {
   const res = await fetch(`${config.authUrl}/auth/login`, {
@@ -46,7 +30,7 @@ export const login = async (displayName: string, password?: string): Promise<Ses
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ displayName, password }),
   });
-  if (!res.ok) throw new Error(`login failed (${res.status})`);
+  if (!res.ok) throw new AuthError(res.status);
   const session = (await res.json()) as LoginResponse;
   saveSession(session);
   return session;
@@ -58,34 +42,49 @@ export const register = async (displayName: string, password?: string): Promise<
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ displayName, password }),
   });
-  if (!res.ok) throw new Error(`register failed (${res.status})`);
+  if (!res.ok) throw new AuthError(res.status);
   const session = (await res.json()) as LoginResponse;
   saveSession(session);
   return session;
 };
 
-/**
- * Get a fresh access token for the stored account using the refresh token. 
- * This avoids 401s from a stale (15m) access token before authed calls.
- * Exported for sibling clients (stats, community) that also need an authed call without duplicating
- * the refresh dance.
- */
-export const freshAccessToken = async (): Promise<string | null> => {
-  const s = loadSession();
-  if (!s) return null;
+let pendingRefresh: { token: string; authUrl: string; result: Promise<string | null> } | undefined;
+
+async function refreshSession(session: Session, authUrl: string): Promise<string | null> {
   try {
-    const res = await fetch(`${config.authUrl}/auth/refresh`, {
+    const res = await fetch(`${authUrl}/auth/refresh`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ refreshToken: s.refreshToken }),
+      body: JSON.stringify({ refreshToken: session.refreshToken }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if ((res.status === 401 || res.status === 403) && config.authUrl === authUrl &&
+          loadSession()?.refreshToken === session.refreshToken) clearSession();
+      return null;
+    }
     const { accessToken } = await res.json() as { accessToken: string };
-    saveSession({ ...s, accessToken });
+    const current = loadSession();
+    if (current?.refreshToken !== session.refreshToken || config.authUrl !== authUrl) return null;
+    saveSession({ ...current, accessToken });
     return accessToken;
   } catch {
     return null;
   }
+}
+
+/** Share concurrent refresh requests across the sockets, playtime and HTTP clients. */
+export const freshAccessToken = (): Promise<string | null> => {
+  const session = loadSession();
+  if (!session) return Promise.resolve(null);
+  const { authUrl } = config;
+  if (pendingRefresh?.token === session.refreshToken && pendingRefresh.authUrl === authUrl) {
+    return pendingRefresh.result;
+  }
+  const result = refreshSession(session, authUrl).finally(() => {
+    if (pendingRefresh?.result === result) pendingRefresh = undefined;
+  });
+  pendingRefresh = { token: session.refreshToken, authUrl, result };
+  return result;
 };
 
 /** Ask the auth service for a Telegram link code + deep link (authenticated). Null on failure. */
@@ -350,12 +349,13 @@ export const exchangeHandoff = async (handoffToken: string): Promise<Session | n
  * handoff token at its own origin via `exchangeHandoff`/`mygame.auth.loginWithToken`. Returns null if
  * not logged in / on failure.
  */
-export const getHandoff = async (): Promise<string | null> => {
+export const getHandoff = async (signal?: AbortSignal): Promise<string | null> => {
   const s = loadSession();
   if (!s) return null;
   try {
     const res = await fetch(`${config.authUrl}/auth/handoff`, {
       method: 'POST',
+      signal: signal ?? null,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ refreshToken: s.refreshToken }),
     });

@@ -1,12 +1,4 @@
-/**
- * @mygame/ui-kit/tokens — the design language for the whole client.
- *
- * The UI is a fixed 100vw/100vh screen: a PixiJS map fills the background and translucent
- * React panels float over it (section 8). These tokens keep every panel, button and overlay
- * visually consistent. They are framework-agnostic plain values; Phase 1 wires them into CSS
- * variables and React components.
- */
-
+/** Framework-independent design tokens shared by platform surfaces. */
 export const color = {
   // Translucent panel surfaces over the map (Paradox-style).
   // 2026-07 facelift: deeper near-black base with a cooler cast, subtler borders, electric accent —

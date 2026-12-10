@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { onSessionAccountChange } from '../session.js';
 
 export type ToastType = 'message' | 'achievement' | 'system' | 'invite';
 
@@ -45,3 +46,5 @@ export const useToastStore = create<ToastState>((set) => ({
   },
   removeToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
 }));
+
+onSessionAccountChange(() => useToastStore.setState({ toasts: [] }));

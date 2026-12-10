@@ -12,15 +12,13 @@
  * Controlled by the host (the hub owns the bell button in its own top bar), so there is no launcher
  * of its own — pass `open` / `onClose`.
  */
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { mg, mgZ } from '../theme/tokens.js';
 import { btn, iconBtn, surfaceWindow } from '../theme/primitives.js';
 import { useSocialStore } from '../state/socialStore.js';
 import { useChatStore } from '../state/chatStore.js';
-import { useMissedCallsStore } from '../state/missedCallsStore.js';
 import {
-  selectNotifications,
-  useNotificationLogStore,
+  useNotifications,
   type NotificationItem,
 } from '../state/notificationsStore.js';
 
@@ -55,6 +53,7 @@ export interface NotificationCenterProps {
   anchor?: { top: number; right: number };
   /** Routing into a game room is the host's job (the SDK has no router). Omit to hide the action. */
   onOpenInvite?: (code: string) => void;
+  canJoinGame?: (id: string) => boolean;
   /** Open the notification-prefs UI — also host-owned. */
   onOpenSettings?: () => void;
 }
@@ -64,26 +63,15 @@ export const NotificationCenter = ({
   onClose,
   anchor,
   onOpenInvite,
+  canJoinGame,
   onOpenSettings,
 }: NotificationCenterProps): JSX.Element => {
-  // Subscribe to every source the list is derived from, so the panel re-renders when any of them
-  // moves. `selectNotifications` then reads them fresh.
-  const friends = useSocialStore((s) => s.friends);
-  const invites = useSocialStore((s) => s.invites);
-  const readKeys = useSocialStore((s) => s.readKeys);
-  const sessions = useChatStore((s) => s.sessions);
-  const missed = useMissedCallsStore((s) => s.missed);
-  const events = useNotificationLogStore((s) => s.events);
-
   const accept = useSocialStore((s) => s.accept);
   const decline = useSocialStore((s) => s.decline);
   const markRead = useSocialStore((s) => s.markNotificationsRead);
   const openChat = useChatStore((s) => s.openChat);
 
-  const items = useMemo(
-    () => selectNotifications(),
-    [friends, invites, readKeys, sessions, missed, events],
-  );
+  const items = useNotifications();
   const unread = items.filter((i) => !i.read);
   const seen = items.filter((i) => i.read);
 
@@ -111,14 +99,15 @@ export const NotificationCenter = ({
 
   const row = (n: NotificationItem): JSX.Element => {
     const accent = accentFor(n.tone);
+    const available = !n.gameId || canJoinGame?.(n.gameId) !== false;
     const goto = (): void => {
       markRead([n.key]);
       if (n.conversationId) openChat(n.conversationId);
-      else if (n.inviteCode && onOpenInvite) onOpenInvite(n.inviteCode);
+      else if (n.inviteCode && onOpenInvite && available) onOpenInvite(n.inviteCode);
       else return;
       onClose();
     };
-    const navigable = !!n.conversationId || (!!n.inviteCode && !!onOpenInvite);
+    const navigable = !!n.conversationId || (!!n.inviteCode && !!onOpenInvite && available);
 
     return (
       <div
@@ -210,8 +199,8 @@ export const NotificationCenter = ({
 
           {n.kind === 'invite' && n.inviteCode && onOpenInvite && (
             <div style={{ marginTop: 8 }}>
-              <button onClick={(e) => { e.stopPropagation(); goto(); }} style={{ ...btn('primary'), padding: '4px 12px' }}>
-                🎮 Присоединиться
+                <button disabled={!available} onClick={(e) => { e.stopPropagation(); goto(); }} style={{ ...btn(available ? 'primary' : 'neutral'), padding: '4px 12px' }}>
+                  {available ? 'Присоединиться' : 'Пока недоступна'}
               </button>
             </div>
           )}

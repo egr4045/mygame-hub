@@ -192,7 +192,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: AppDeps):
   }
 
   // --- Discussions: public reads, any logged-in account may start a thread or reply ------------
-  // (same trust model as chat/achievements — no per-game moderation yet, see docs/STATUS.md).
+  // (same trust model as chat/achievements — no per-game moderation yet).
   const threadDetailMatch = method === 'GET' && url?.match(/^\/community\/threads\/[^/?]+\/([^/?]+)/);
   if (threadDetailMatch) {
     const threadId = decodeURIComponent(threadDetailMatch[1]!);

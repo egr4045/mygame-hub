@@ -1,0 +1,200 @@
+name: gamehub
+
+x-runtime: &runtime
+  restart: unless-stopped
+  cgroup_parent: gamehub.slice
+  networks: [platform]
+  logging:
+    driver: json-file
+    options: {max-size: 4m, max-file: '2'}
+
+x-node: &node
+  <<: *runtime
+  image: node@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+  user: node
+  read_only: true
+  mem_limit: 100m
+  volumes: [./services:/srv:ro]
+  environment: &env
+    NODE_ENV: production
+    NODE_OPTIONS: --max-old-space-size=48
+    JWT_ISSUER: gamehub
+    JWT_SECRET: ${JWT_SECRET:?}
+    DATABASE_URL: postgres://gamehub:${PG_PASSWORD:?}@db:5432/gamehub
+    CORS_ORIGIN: https://mygame-quiz.ru
+
+services:
+  db:
+    <<: *runtime
+    image: postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    command: [postgres, -c, shared_buffers=16MB, -c, max_connections=40, -c, work_mem=1MB]
+    environment:
+      POSTGRES_DB: gamehub
+      POSTGRES_USER: gamehub
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?}
+    volumes: [database:/var/lib/postgresql/data]
+    mem_limit: 120m
+    healthcheck:
+      test: [CMD, pg_isready, -U, gamehub, -d, gamehub]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_interval: 2s
+      start_period: 30s
+
+  auth:
+    <<: *node
+    command: [node, /srv/auth.mjs]
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8081/ready']
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_interval: 2s
+      start_period: 20s
+
+  social:
+    <<: *node
+    command: [node, /srv/social.mjs]
+    depends_on:
+      auth: {condition: service_healthy}
+
+  community:
+    <<: *node
+    command: [node, /srv/community.mjs]
+    depends_on:
+      auth: {condition: service_healthy}
+
+  chat:
+    <<: *node
+    command: [node, /srv/chat.mjs]
+    depends_on:
+      auth: {condition: service_healthy}
+    volumes: [./services:/srv:ro, ./uploads:/data]
+    environment:
+      <<: *env
+      CHAT_DATA_DIR: /data
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
+      LIVEKIT_URL: wss://mygame-quiz.ru/gamehub-livekit
+
+  orchestrator:
+    <<: *node
+    command: [node, /srv/orchestrator.mjs]
+    networks: [platform, control]
+    environment:
+      <<: *env
+      GAMEHUB_CONTROL_URL: http://control:8080
+    depends_on:
+      auth: {condition: service_healthy}
+      control: {condition: service_started}
+
+  control:
+    <<: *runtime
+    image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    networks: [control]
+    read_only: true
+    tmpfs: [/data, /config]
+    volumes: [./control.Caddyfile:/etc/caddy/Caddyfile:ro, /var/run/docker.sock:/var/run/docker.sock:ro]
+    mem_limit: 32m
+
+  svoyak:
+    <<: *runtime
+    profiles: [games]
+    restart: "no"
+    image: gamehub-quiz:4cc835317bdc29d5e864f316337d0eae47052d46
+    environment:
+      PLATFORM_AUTH_URL: http://auth:8081
+      JWT_SECRET: ${QUIZ_SECRET:?}
+      NODE_OPTIONS: --max-old-space-size=48
+    volumes: [./quiz-web:/app/dist:ro, ./quiz-data:/app/server/data, ./quiz-uploads:/app/server/uploads]
+    mem_limit: 115m
+
+  islands:
+    <<: *runtime
+    profiles: [games]
+    restart: "no"
+    image: node@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+    user: node
+    read_only: true
+    command: [node, /srv/islands.mjs]
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=48
+      JWT_ISSUER: gamehub
+      JWT_SECRET: ${JWT_SECRET:?}
+      ISLANDS_DATA: /home/node/rooms
+    volumes: [./services:/srv:ro, islands-data:/home/node]
+    mem_limit: 95m
+
+  cards:
+    <<: *runtime
+    profiles: [games]
+    restart: "no"
+    image: node@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+    user: node
+    read_only: true
+    command: [node, /srv/app/server.mjs]
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=48
+      PLATFORM_AUTH_URL: http://auth:8081
+      CARDS_JWT_SECRET: ${CARDS_SECRET:?}
+      CARDS_SANDBOX: '0'
+      CARDS_TEST_TOOLS: '0'
+      DATABASE_URL: postgres://cards:${CARDS_PG_PASSWORD:?}@db:5432/cards
+    volumes: [./cards-runtime:/srv:ro]
+    mem_limit: 95m
+
+  livekit:
+    <<: *runtime
+    image: livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?}: ${LIVEKIT_API_SECRET:?}"
+      GOMEMLIMIT: 56MiB
+      GOMAXPROCS: '1'
+    command: [--config, /etc/livekit.yaml]
+    volumes: [./livekit.yaml:/etc/livekit.yaml:ro]
+    ports:
+      - "${GAMEHUB_IP:?}:7883:7883/tcp"
+      - "${GAMEHUB_IP:?}:7882:7882/udp"
+      - "${GAMEHUB_IP:?}:3478:3478/udp"
+    mem_limit: 110m
+    networks:
+      platform:
+        ipv4_address: 172.30.177.12
+
+  web:
+    <<: *runtime
+    image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      GOMEMLIMIT: 25MiB
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, ./public:/srv:ro, ./web-data:/data, web-config:/config]
+    ports: ['127.0.0.1:18088:8088', '127.0.0.1:18080:80']
+    networks:
+      platform:
+        ipv4_address: 172.30.177.10
+    mem_limit: 56m
+
+  ingress:
+    <<: *runtime
+    image: haproxy@sha256:eafff59d618230cbbfac285637a1d4e8320b44f36d5fafde41926e86b2bb126e
+    volumes: [./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro, ./turn-certs:/run/turn:ro]
+    ports: ['127.0.0.1:18443:443']
+    networks:
+      platform:
+        ipv4_address: 172.30.177.11
+    mem_limit: 32m
+
+networks:
+  control:
+    internal: true
+  platform:
+    ipam:
+      config: [{subnet: 172.30.177.0/24}]
+volumes:
+  database:
+  islands-data:
+  web-config:

@@ -85,27 +85,6 @@ export const loadConfig = (): ServiceConfig => ({
 });
 `,
 
-  'src/logger.ts': `import type { Logger } from '@mygame/shared-types';
-
-/** Tiny JSON console logger (real adapter). Swapped for pino in Phase 10. */
-export const createConsoleLogger = (base: Record<string, unknown> = {}): Logger => {
-  const at =
-    (level: string) =>
-    (msg: string, fields?: Record<string, unknown>): void => {
-      const line = { level, msg, ...base, ...fields };
-      // eslint-disable-next-line no-console
-      console.log(JSON.stringify(line));
-    };
-  return {
-    debug: at('debug'),
-    info: at('info'),
-    warn: at('warn'),
-    error: at('error'),
-    child: (bindings) => createConsoleLogger({ ...base, ...bindings }),
-  };
-};
-`,
-
   'src/app.ts': `import { createServer, type Server } from 'node:http';
 import type { Clock, Logger } from '@mygame/shared-types';
 
@@ -133,7 +112,7 @@ export const createApp = (deps: AppDeps): Server =>
   'src/index.ts': `/** Production entry: real adapters (system clock, console logger). */
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
-import { createConsoleLogger } from './logger.js';
+import { createConsoleLogger } from '@mygame/shared-types';
 
 const config = loadConfig();
 const logger = createConsoleLogger({ svc: config.service });
@@ -149,7 +128,7 @@ app.listen(config.port, () => logger.info('listening', { port: config.port, mode
 import { createFakeClock } from '@mygame/test-harness';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
-import { createConsoleLogger } from './logger.js';
+import { createConsoleLogger } from '@mygame/shared-types';
 
 const config = loadConfig();
 const logger = createConsoleLogger({ svc: config.service, mode: 'standalone' });
@@ -194,7 +173,7 @@ describe('${name} app', () => {
 
   'README.md': `# @mygame/${name}
 
-A CIVA backend service. Isolated module — talks to the outside only through \`@mygame/protocol\`.
+A GAMEHUB backend service. Isolated module — talks to the outside only through \`@mygame/protocol\`.
 
 \`\`\`sh
 corepack pnpm --filter @mygame/${name} dev:standalone   # run in isolation (fake adapters)

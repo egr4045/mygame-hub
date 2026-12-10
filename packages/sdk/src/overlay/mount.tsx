@@ -1,7 +1,7 @@
 import { createRoot, type Root } from 'react-dom/client';
 import { MygameOverlay } from '../components/MygameOverlay.js';
 import { SDK_OVERLAY_CSS } from '../theme/overlayCss.js';
-import { installGestureUnlock } from '../sound.js';
+import { installGestureUnlock, removeGestureUnlock } from '../sound.js';
 
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
@@ -39,7 +39,9 @@ export const mountOverlay = (): void => {
 
 /** Tear the overlay down (mainly for tests / hot-reload). */
 export const unmountOverlay = (): void => {
-  root?.unmount();
+  if (!root) return;
+  removeGestureUnlock();
+  root.unmount();
   root = null;
   host?.remove();
   host = null;

@@ -6,7 +6,7 @@
 import { createAuthCore } from '@mygame/auth-core';
 import { createPool, runMigrations, type Pool } from '@mygame/platform-db';
 import { loadConfig } from './config.js';
-import { createConsoleLogger } from './logger.js';
+import { createConsoleLogger } from '@mygame/shared-types';
 import { createChatServer } from './server.js';
 import { createMemoryChatStore, type ChatStore } from './store.js';
 import { createPgChatStore, type PgChatStore } from './pgStore.js';

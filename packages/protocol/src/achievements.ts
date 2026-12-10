@@ -9,7 +9,7 @@ import { z } from 'zod';
  * Trust model: the caller's own access token authorizes the grant — same as the rest of the platform
  * (e.g. chat DMs aren't restricted to friends). A game's client can therefore self-report an unlock
  * that wasn't strictly earned; there is no server-side verification of "did you actually do the
- * thing". Acceptable for v1 (see docs/STATUS.md); a game that cares should grant from its own
+ * thing". Acceptable for v1; a game that cares should grant from its own
  * trusted backend rather than its client.
  */
 

@@ -49,7 +49,7 @@ entry wires real adapters; `standalone.ts` wires in-memory ones.
 
 > Reality check: `auth`/`social`/`chat`/`community` all have real Postgres adapters now (gated on
 > `DATABASE_URL`, in-memory fallback otherwise); `orchestrator` still has only Docker/HTTP, since it
-> has no datastore of its own. See `STATUS.md` / `ARCHITECTURE.md`.
+> has no datastore of its own. See `ARCHITECTURE.md`.
 
 ## Logging
 

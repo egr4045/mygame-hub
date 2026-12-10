@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { onSessionAccountChange } from '../session.js';
 
 export interface MenuItem {
   /** Omitted for separator rows. */
@@ -24,3 +25,5 @@ export const useMenuStore = create<MenuState>((set) => ({
   openMenu: (x, y, items) => set({ menu: { x, y, items } }),
   closeMenu: () => set({ menu: null }),
 }));
+
+onSessionAccountChange(() => useMenuStore.getState().closeMenu());

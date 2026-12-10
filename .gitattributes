@@ -6,6 +6,8 @@ pnpm-lock.yaml linguist-generated=true -diff
 
 # Binary assets (don't try to diff/convert)
 *.png binary
+*.webp binary
+*.mp4 binary
 *.jpg binary
 *.jpeg binary
 *.gif binary

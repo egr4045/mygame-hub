@@ -19,7 +19,7 @@ import type { ToastType } from './toastStore.js';
 import { useSocialStore } from './socialStore.js';
 import { useChatStore } from './chatStore.js';
 import { useMissedCallsStore } from './missedCallsStore.js';
-import { loadJson, saveJson } from '../utils/storage.js';
+import { accountHistory } from '../utils/accountHistory.js';
 
 export type NotificationKind = 'friend-request' | 'friend-accepted' | 'missed-call' | 'message' | 'invite' | 'achievement';
 
@@ -42,6 +42,7 @@ export interface NotificationItem {
   conversationId?: string;
   /** Present for game invites — click routes into the room. */
   inviteCode?: string;
+  gameId?: string;
 }
 
 /** A transition we had to record because no source keeps it (see the module doc). */
@@ -66,27 +67,26 @@ interface NotificationLogState {
   clearLog: () => void;
 }
 
-const hydrate = (): LoggedEvent[] =>
-  loadJson<LoggedEvent[]>(STORAGE_KEY, []).filter(
-    (e) => e && typeof e.key === 'string' && Number.isFinite(e.at),
-  );
+const history = accountHistory<LoggedEvent>(STORAGE_KEY, (e) => e && typeof e.key === 'string' && Number.isFinite(e.at));
 
 export const useNotificationLogStore = create<NotificationLogState>((set) => ({
-  events: hydrate(),
+  events: history.read(),
 
   logEvent: (e) =>
     set((s) => {
       if (s.events.some((x) => x.key === e.key)) return s; // idempotent — same transition twice is one row
       const events = [...s.events, { ...e, at: e.at ?? Date.now() }].slice(-CAP);
-      saveJson(STORAGE_KEY, events);
+      history.write(events);
       return { events };
     }),
 
   clearLog: () => {
-    saveJson(STORAGE_KEY, []);
+    history.write([]);
     set({ events: [] });
   },
 }));
+
+history.subscribe((events) => useNotificationLogStore.setState({ events }));
 
 /**
  * Watch the friends roster for outgoing→accepted flips and log them. Installed once; the roster
@@ -118,16 +118,21 @@ export const installFriendAcceptWatcher = (): void => {
 };
 
 /** Build the center's list: derived rows + logged transitions, newest first, read-state applied. */
-export const selectNotifications = (): NotificationItem[] => {
-  const social = useSocialStore.getState();
-  const chat = useChatStore.getState();
-  const missed = useMissedCallsStore.getState().missed;
-  const log = useNotificationLogStore.getState().events;
-  const read = new Set(social.readKeys);
+const notificationSources = () => ({
+  friends: useSocialStore.getState().friends,
+  invites: useSocialStore.getState().invites,
+  readKeys: useSocialStore.getState().readKeys,
+  sessions: useChatStore.getState().sessions,
+  missed: useMissedCallsStore.getState().missed,
+  events: useNotificationLogStore.getState().events,
+});
+
+const notificationRows = ({ friends, invites, readKeys, sessions, missed, events }: ReturnType<typeof notificationSources>): NotificationItem[] => {
+  const read = new Set(readKeys);
   const now = Date.now();
   const rows: NotificationItem[] = [];
 
-  for (const f of social.friends) {
+  for (const f of friends) {
     if (f.status !== 'incoming') continue;
     rows.push({
       key: `friend-req:${f.accountId}`,
@@ -145,7 +150,7 @@ export const selectNotifications = (): NotificationItem[] => {
     });
   }
 
-  for (const inv of social.invites) {
+  for (const inv of invites) {
     rows.push({
       key: `invite:${inv.code}`,
       kind: 'invite',
@@ -156,6 +161,7 @@ export const selectNotifications = (): NotificationItem[] => {
       at: now,
       read: read.has(`invite:${inv.code}`),
       inviteCode: inv.code,
+      gameId: inv.game,
     });
   }
 
@@ -176,7 +182,7 @@ export const selectNotifications = (): NotificationItem[] => {
     });
   }
 
-  for (const s of chat.sessions) {
+  for (const s of sessions) {
     if (!s.unreadCount) continue;
     const last = s.messages[s.messages.length - 1];
     // Keyed on the newest message so a *later* message re-lights a conversation the user had read.
@@ -196,7 +202,7 @@ export const selectNotifications = (): NotificationItem[] => {
     });
   }
 
-  for (const e of log) {
+  for (const e of events) {
     rows.push({
       key: e.key,
       kind: e.kind,
@@ -213,13 +219,14 @@ export const selectNotifications = (): NotificationItem[] => {
   return rows.filter((r) => now - r.at < MAX_AGE_MS).sort((a, b) => b.at - a.at);
 };
 
+export const selectNotifications = (): NotificationItem[] => notificationRows(notificationSources());
+
 /** Unread count for the bell and the tab badge — one formula, so they can never disagree. */
 export const selectUnreadNotificationCount = (): number =>
   selectNotifications().reduce((n, r) => n + (r.read ? 0 : 1), 0);
 
-/** React binding for the count. Subscribes to every source the list derives from — a plain call to
- *  `selectUnreadNotificationCount` reads stores outside React and would never re-render. */
-export const useNotificationUnreadCount = (): number => {
+/** Subscribe to the inputs used by the panel and its unread badge. */
+export const useNotifications = (): NotificationItem[] => {
   const friends = useSocialStore((s) => s.friends);
   const invites = useSocialStore((s) => s.invites);
   const readKeys = useSocialStore((s) => s.readKeys);
@@ -227,7 +234,9 @@ export const useNotificationUnreadCount = (): number => {
   const missed = useMissedCallsStore((s) => s.missed);
   const events = useNotificationLogStore((s) => s.events);
   return useMemo(
-    () => selectUnreadNotificationCount(),
+    () => notificationRows({ friends, invites, readKeys, sessions, missed, events }),
     [friends, invites, readKeys, sessions, missed, events],
   );
 };
+
+export const useNotificationUnreadCount = (): number => useNotifications().filter((row) => !row.read).length;

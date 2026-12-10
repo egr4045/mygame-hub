@@ -14,10 +14,9 @@ by the platform and already shares the session.
 2. The launcher opens the game carrying it: `https://host:PORT/?pt=<handoffToken>` (or a QR encoding
    the same URL for the cross-device "companion" case — still roadmap, not built yet; see
    `docs/ROADMAP-PLATFORM.md`'s "Cross-device handoff").
-3. A game built on `@mygame/sdk` reads `?pt=` on boot and calls `mygame.auth.loginWithToken(pt)`
-   (`packages/sdk/src/client.ts`, backed by `exchangeHandoff` in `packages/sdk/src/authClient.ts`),
-   which redeems the token against the **auth service's own** `POST /auth/exchange`, then strips `pt`
-   from the URL. `apps/example-game/src/App.tsx`'s `pt` `useEffect` is the reference implementation.
+3. The game configures the hub origin, reads `pt`, removes it from the browser URL and calls
+   `mygame.auth.loginWithToken(pt)`. The SDK sends the token to `POST /auth/exchange`.
+   [The integration guide](../packages/sdk/README.md) shows the startup sequence.
 4. `POST /auth/exchange` **verifies** the token's signature, requires `typ === 'handoff'`, and confirms
    the account still exists (`404` if not — see the migration gap below). On success it mints a fresh
    access/refresh pair for that same account and returns a full session:

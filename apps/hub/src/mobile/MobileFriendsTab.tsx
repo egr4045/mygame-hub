@@ -6,6 +6,7 @@
  */
 import { useState } from 'react';
 import type { social } from '@mygame/protocol';
+import { canJoinGame, joinFriendActivity } from '../platform/inviteRouting.js';
 import {
   useSocialStore,
   useChatStore,
@@ -30,7 +31,8 @@ const copyText = (text: string, onOk: () => void, onFail: () => void): void => {
       ta.select();
       const ok = document.execCommand('copy');
       document.body.removeChild(ta);
-      ok ? onOk() : onFail();
+      if (ok) onOk();
+      else onFail();
     } catch {
       onFail();
     }
@@ -235,6 +237,9 @@ export const MobileFriendsTab = (): JSX.Element => {
       { label: '👤 Профиль', action: () => setViewingProfile(f) },
       { label: '💬 Написать', action: () => openChatWithUser(f.accountId, f.displayName) },
       { label: '📞 Позвать', action: () => ringUser(f.accountId, f.displayName, 'audio'), disabled: f.presence !== 'online' },
+      ...(f.presence === 'online' && f.activity?.joinable && f.activity.room && canJoinGame(f.activity.game)
+        ? [{ label: 'Присоединиться к игре', action: () => joinFriendActivity(f) }]
+        : []),
       { separator: true, action: () => {} },
       { label: '🗑️ Удалить из друзей', action: () => removeFriend(f.accountId), danger: true },
     ]);
@@ -309,7 +314,10 @@ export const MobileFriendsTab = (): JSX.Element => {
           placeholder="🔍 Ник или код друга"
           onChange={(e) => setCode(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') results[0] ? setViewingProfile(results[0]) : submitAdd();
+            if (e.key === 'Enter') {
+              if (results[0]) setViewingProfile(results[0]);
+              else submitAdd();
+            }
           }}
           className="hub-input"
           style={{ flex: 1, padding: '12px 14px', fontSize: 15, minHeight: 48 }}

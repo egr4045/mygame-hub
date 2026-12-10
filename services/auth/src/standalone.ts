@@ -6,7 +6,7 @@
 import { createAuthCore } from '@mygame/auth-core';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
-import { createConsoleLogger } from './logger.js';
+import { createConsoleLogger } from '@mygame/shared-types';
 import { createMemoryAccountStore } from './store.js';
 import { createMemoryGameStatsStore } from './statsStore.js';
 import { createMemoryCatalogStore } from './catalogStore.js';

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useLocalParticipant } from '@livekit/components-react';
+import { CallInputStatus } from './CallInputStatus.js';
 import { useChatStore } from '../../state/chatStore.js';
 import { useCallStore } from '../../state/callStore.js';
 import { controlButton, controlItem, controlCaption, palette } from './callStyles.js';
@@ -86,88 +87,95 @@ export const ControlBar = (): JSX.Element => {
   const setCam = useCallStore((s) => s.setCam);
   const setScreenShare = useCallStore((s) => s.setScreenShare);
   const hangup = useChatStore((s) => s.hangup);
+  const inputs = useCallStore((s) => s.inputs);
   const [devicesOpen, setDevicesOpen] = useState(false);
 
   return (
-    <div
-      style={{
-        flexShrink: 0,
-        display: 'flex',
-        alignItems: 'flex-start',
-        justifyContent: 'center',
-        gap: 12,
-        padding: '12px 16px',
-        background: palette.panel,
-        position: 'relative',
-      }}
-    >
-      <div style={controlItem}>
-        <button
-          onClick={() => void setMic(!isMicrophoneEnabled)}
-          style={controlButton(isMicrophoneEnabled ? 'neutral' : 'danger')}
-          title={isMicrophoneEnabled ? 'Выключить микрофон' : 'Включить микрофон'}
-          aria-label={isMicrophoneEnabled ? 'Выключить микрофон' : 'Включить микрофон'}
-          aria-pressed={isMicrophoneEnabled}
-        >
-          <MicIcon muted={!isMicrophoneEnabled} />
-        </button>
-        <span style={controlCaption(isMicrophoneEnabled ? 'subtle' : 'danger')}>
-          {isMicrophoneEnabled ? 'Микрофон' : 'Выкл'}
-        </span>
-      </div>
+    <div style={{ flexShrink: 0, position: 'relative', background: palette.panel, color: palette.text }}>
+      <CallInputStatus />
+      <div
+        style={{
+          flexShrink: 0,
+          display: 'flex',
+          alignItems: 'flex-start',
+          justifyContent: 'center',
+          gap: 'clamp(2px, 1vw, 10px)',
+          padding: '8px 2px',
+          background: palette.panel,
+          position: 'relative',
+        }}
+      >
+        <div style={controlItem}>
+          <button
+            disabled={inputs.mic.pending}
+            onClick={() => void setMic(!isMicrophoneEnabled).catch(() => {})}
+            style={controlButton(isMicrophoneEnabled ? 'neutral' : 'danger')}
+            title={isMicrophoneEnabled ? 'Выключить микрофон' : 'Включить микрофон'}
+            aria-label={isMicrophoneEnabled ? 'Выключить микрофон' : 'Включить микрофон'}
+            aria-pressed={isMicrophoneEnabled}
+          >
+            <MicIcon muted={!isMicrophoneEnabled} />
+          </button>
+          <span style={controlCaption(isMicrophoneEnabled ? 'subtle' : 'danger')}>
+            {isMicrophoneEnabled ? 'Микрофон' : 'Выкл'}
+          </span>
+        </div>
 
-      <div style={controlItem}>
-        <button
-          onClick={() => void setCam(!isCameraEnabled)}
-          style={controlButton(isCameraEnabled ? 'neutral' : 'danger')}
-          title={isCameraEnabled ? 'Выключить камеру' : 'Включить камеру'}
-          aria-label={isCameraEnabled ? 'Выключить камеру' : 'Включить камеру'}
-          aria-pressed={isCameraEnabled}
-        >
-          <CameraIcon muted={!isCameraEnabled} />
-        </button>
-        <span style={controlCaption(isCameraEnabled ? 'subtle' : 'danger')}>
-          {isCameraEnabled ? 'Камера' : 'Выкл'}
-        </span>
-      </div>
+        <div style={controlItem}>
+          <button
+            disabled={inputs.cam.pending}
+            onClick={() => void setCam(!isCameraEnabled).catch(() => {})}
+            style={controlButton(isCameraEnabled ? 'neutral' : 'danger')}
+            title={isCameraEnabled ? 'Выключить камеру' : 'Включить камеру'}
+            aria-label={isCameraEnabled ? 'Выключить камеру' : 'Включить камеру'}
+            aria-pressed={isCameraEnabled}
+          >
+            <CameraIcon muted={!isCameraEnabled} />
+          </button>
+          <span style={controlCaption(isCameraEnabled ? 'subtle' : 'danger')}>
+            {isCameraEnabled ? 'Камера' : 'Выкл'}
+          </span>
+        </div>
 
-      <div style={controlItem}>
-        <button
-          onClick={() => void setScreenShare(!isScreenShareEnabled)}
-          style={controlButton(isScreenShareEnabled ? 'active' : 'neutral')}
-          title={isScreenShareEnabled ? 'Остановить демонстрацию' : 'Демонстрация экрана'}
-          aria-label={isScreenShareEnabled ? 'Остановить демонстрацию экрана' : 'Демонстрация экрана'}
-          aria-pressed={isScreenShareEnabled}
-        >
-          <ScreenIcon />
-        </button>
-        <span style={controlCaption(isScreenShareEnabled ? 'active' : 'subtle')}>Экран</span>
-      </div>
+        <div style={controlItem}>
+          <button
+            onClick={() => void setScreenShare(!isScreenShareEnabled)}
+            style={controlButton(isScreenShareEnabled ? 'active' : 'neutral')}
+            title={isScreenShareEnabled ? 'Остановить демонстрацию' : 'Демонстрация экрана'}
+            aria-label={isScreenShareEnabled ? 'Остановить демонстрацию экрана' : 'Демонстрация экрана'}
+            aria-pressed={isScreenShareEnabled}
+          >
+            <ScreenIcon />
+          </button>
+          <span style={controlCaption(isScreenShareEnabled ? 'active' : 'subtle')}>Экран</span>
+        </div>
 
-      <div style={{ ...controlItem, position: 'relative' }}>
-        <button
-          onClick={() => setDevicesOpen((o) => !o)}
-          style={controlButton(devicesOpen ? 'active' : 'neutral')}
-          title="Устройства"
-          aria-label="Устройства"
-          aria-expanded={devicesOpen}
-        >
-          <GearIcon />
-        </button>
-        <span style={controlCaption(devicesOpen ? 'active' : 'subtle')}>Устройства</span>
+        <div style={controlItem}>
+          <button
+            onClick={() => setDevicesOpen((o) => !o)}
+            style={controlButton(devicesOpen ? 'active' : 'neutral')}
+            title="Устройства"
+            aria-label="Устройства"
+            aria-expanded={devicesOpen}
+          >
+            <GearIcon />
+          </button>
+          <span style={controlCaption(devicesOpen ? 'active' : 'subtle')}>Устройства</span>
+
+        </div>
+
+        <div style={controlItem}>
+          <button
+            onClick={() => hangup()}
+            style={controlButton('danger')}
+            title="Завершить звонок"
+            aria-label="Завершить звонок"
+          >
+            <HangupIcon />
+          </button>
+          <span style={controlCaption('danger')}>Завершить</span>
+        </div>
         {devicesOpen && <DeviceMenu onClose={() => setDevicesOpen(false)} />}
-      </div>
-
-      <div style={controlItem}>
-        <button
-          onClick={() => hangup()}
-          style={controlButton('danger')}
-          title="Завершить звонок"
-          aria-label="Завершить звонок"
-        >
-          <HangupIcon />
-        </button>
-        <span style={controlCaption('danger')}>Завершить</span>
       </div>
     </div>
   );

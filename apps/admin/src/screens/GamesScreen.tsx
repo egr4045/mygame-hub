@@ -1,3 +1,4 @@
+import { gameCatalog, gameStatusLabels, parseGameStatusOverrides } from '@mygame/shared-types/game-catalog';
 import { useEffect, useState } from 'react';
 import type { ChangelogEntry, DiscussionPost, DiscussionThread } from '@mygame/protocol';
 import {
@@ -349,13 +350,10 @@ const LobbySection = (): JSX.Element => {
 
 /** Games the hub registry knows today; the orchestrator's live list is merged in so a newly added
  *  game shows up here without an admin-app code change. */
-const KNOWN_GAME_IDS = ['civa', 'svoyak', 'example-game', 'cards'];
-
-const STATUS_LABELS: Record<string, string> = {
-  playable: 'Играбельна',
-  maintenance: 'На обслуживании',
-  soon: 'Скоро выйдет',
-};
+const KNOWN_GAME_IDS = gameCatalog
+  .filter((game) => !game.developmentOnly || import.meta.env.DEV)
+  .map((game) => game.id);
+const RELEASED_GAME_IDS = new Set(gameCatalog.filter(game => game.status === 'playable').map(game => game.id));
 
 /** Override each game's status shown in the hub (playable/maintenance/soon), stored as a JSON map in
  *  the public `game_status_overrides` platform setting. Applies in the hub on its next load. */
@@ -367,11 +365,7 @@ const GameStatusSection = ({ gameIds }: { gameIds: string[] }): JSX.Element => {
   useEffect(() => {
     void (async () => {
       const s = await getPlatformSettings();
-      try {
-        setOverrides(s?.game_status_overrides ? (JSON.parse(s.game_status_overrides) as Record<string, string>) : {});
-      } catch {
-        setOverrides({});
-      }
+      setOverrides(parseGameStatusOverrides(s?.game_status_overrides));
     })();
   }, []);
 
@@ -391,7 +385,7 @@ const GameStatusSection = ({ gameIds }: { gameIds: string[] }): JSX.Element => {
       <h3 style={{ margin: '0 0 8px', fontSize: 18 }}>Статусы игр</h3>
       <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: '0 0 16px' }}>
         Переопределяет статус игры в хабе. Применяется при следующей загрузке хаба. «По умолчанию» —
-        значение из реестра игр.
+        статус текущего релиза. Открыть можно только игру, включённую в релиз.
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {gameIds.map((id) => (
@@ -401,12 +395,12 @@ const GameStatusSection = ({ gameIds }: { gameIds: string[] }): JSX.Element => {
               className="input-field"
               style={{ minWidth: 200 }}
               disabled={busy}
-              value={overrides[id] ?? ''}
+              value={overrides[id] === 'playable' && !RELEASED_GAME_IDS.has(id) ? '' : overrides[id] ?? ''}
               onChange={(e) => void setStatus(id, e.target.value)}
             >
               <option value="">По умолчанию</option>
-              {Object.entries(STATUS_LABELS).map(([v, label]) => (
-                <option key={v} value={v}>
+              {Object.entries(gameStatusLabels).map(([v, label]) => (
+                <option key={v} value={v} disabled={v === 'playable' && !RELEASED_GAME_IDS.has(id)}>
                   {label}
                 </option>
               ))}
@@ -419,7 +413,7 @@ const GameStatusSection = ({ gameIds }: { gameIds: string[] }): JSX.Element => {
 };
 
 export const GamesScreen = (): JSX.Element => {
-  const [gameId, setGameId] = useState('civa');
+  const [gameId, setGameId] = useState(KNOWN_GAME_IDS[0] ?? '');
   const [gameIds, setGameIds] = useState<string[]>(KNOWN_GAME_IDS);
 
   useEffect(() => {

@@ -30,7 +30,7 @@ export interface DiscussionThreadRow {
   title: string;
   createdAt: number;
   /** Soft-delete (admin moderation) — null unless removed. Deleted rows keep their data (no audit
-   *  viewer yet, see docs/STATUS.md's backlog) but are filtered out of every public-facing read. */
+   *  viewer yet) but are filtered out of every public-facing read. */
   deletedAt: number | null;
 }
 

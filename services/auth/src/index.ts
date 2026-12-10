@@ -7,13 +7,13 @@ import { createAuthCore } from '@mygame/auth-core';
 import { createPool, runMigrations, type Pool } from '@mygame/platform-db';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
-import { createConsoleLogger } from './logger.js';
+import { createConsoleLogger } from '@mygame/shared-types';
 import { createMemoryAccountStore, type AccountStore } from './store.js';
-import { createPgAccountStore } from './pgStore.js';
+import { createPgAccountStore, type PgAccountStore } from './pgStore.js';
 import { createMemoryGameStatsStore, type GameStatsStore } from './statsStore.js';
-import { createPgGameStatsStore } from './pgStatsStore.js';
+import { createPgGameStatsStore, type PgGameStatsStore } from './pgStatsStore.js';
 import { createMemoryCatalogStore, type CatalogStore } from './catalogStore.js';
-import { createPgCatalogStore } from './pgCatalogStore.js';
+import { createPgCatalogStore, type PgCatalogStore } from './pgCatalogStore.js';
 import { createTelegramClient } from '@mygame/telegram';
 import { createTelegramLinking, type TelegramLinking } from './telegramLinking.js';
 
@@ -122,9 +122,9 @@ const shutdown = (signal: string): void => {
   void (async () => {
     try {
       app.close();
-      await (accounts as Partial<import('./pgStore.js').PgAccountStore>).drain?.();
-      await (stats as Partial<import('./pgStatsStore.js').PgGameStatsStore>).drain?.();
-      await (catalog as Partial<import('./pgCatalogStore.js').PgCatalogStore>).drain?.();
+      await (accounts as Partial<PgAccountStore>).drain?.();
+      await (stats as Partial<PgGameStatsStore>).drain?.();
+      await (catalog as Partial<PgCatalogStore>).drain?.();
     } finally {
       process.exit(0);
     }

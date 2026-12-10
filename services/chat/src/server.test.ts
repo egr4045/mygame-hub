@@ -133,7 +133,7 @@ describe('chat server — DMs', () => {
   it('rejects sending into a conversation you are not part of', async () => {
     const port = await startServer();
     const c1 = await connect(port, 'a1', 'Mara');
-    const c2 = await connect(port, 'a2', 'Wei');
+    await connect(port, 'a2', 'Wei');
     const c3 = await connect(port, 'a3', 'Zed');
     const { conversationId } = await openDm(c1, 'a2');
 
@@ -318,9 +318,12 @@ describe('chat server — call signaling', () => {
     const { conversationId } = await openDm(c1, 'a2');
     await ring(c1, conversationId!, 'video');
 
+    const phone = await connect(port, 'a2', 'Wei');
+    const onPhone = new Promise<chat.CallParticipantEvent>((res) => phone.once(chat.S2C.callDeclined, res));
     const declined = new Promise<chat.CallParticipantEvent>((res) => c1.once(chat.S2C.callDeclined, res));
     c2.emit(chat.C2S.callDecline, { conversationId });
-    expect(await declined).toMatchObject({ conversationId, accountId: 'a2' });
+    expect(await declined).toMatchObject({ conversationId, accountId: 'a2', remainingRinging: 0 });
+    expect(await onPhone).toEqual(await declined);
   });
 
   it('hangup by the last participant ends the call for everyone', async () => {
@@ -345,7 +348,7 @@ describe('chat server — call signaling', () => {
     const c1 = await connect(port, 'a1', 'Mara');
     await connect(port, 'a2', 'Wei');
     const err = new Promise<{ code: string }>((res) => c1.once(chat.S2C.error, res));
-    c1.emit(chat.C2S.callRing, { conversationId: 'not-mine', callType: 'audio' });
+    expect((await ring(c1, 'not-mine', 'audio')).ok).toBe(false);
     expect((await err).code).toBe('forbidden');
   });
 

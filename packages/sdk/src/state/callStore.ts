@@ -7,7 +7,7 @@
  * — unless the host *bound* that game room onto an existing conversation call (`bindToRoom`), in
  * which case the chat service's registry resolves the game key to the conversation's room and both
  * entry paths converge on one uninterrupted call. Someone navigating hub→game drops their own leg
- * for ~1–2s and rejoins the same room (`resume()`, via localStorage on a shared origin or the
+ * and rejoins the same room (`resume()`, via sessionStorage on a shared origin or the
  * `?call=` URL param across origins); everyone else never reconnects.
  *
  * Media ownership: audio playback belongs to the SDK (`CallView` renders `RoomAudioRenderer` even in
@@ -20,15 +20,21 @@ import {
   Room,
   RoomEvent,
   Track,
+  TrackEvent,
   VideoPresets,
   ScreenSharePresets,
+  createLocalVideoTrack,
   RemoteParticipant,
+  type LocalTrack,
+  type LocalVideoTrack,
   type Participant,
   type TrackPublication,
 } from 'livekit-client';
 import type { chat } from '@mygame/protocol';
 import { config } from '../config.js';
 import { freshAccessToken, loadSession } from '../authClient.js';
+import { DEVICE_KEYS, readCallDevice } from '../utils/callDevices.js';
+import { inputHelp, inputProblem, type CallInput } from '../utils/mediaAccess.js';
 
 export type CallKind = 'conv' | 'game';
 export type CallMediaStatus = 'idle' | 'connecting' | 'connected';
@@ -66,6 +72,8 @@ export interface GameCallInvite {
 export interface CallJoinOpts {
   mic?: boolean;
   cam?: boolean;
+  /** Skip automatic rejoin after navigation for an explicitly opened room. */
+  persist?: boolean;
   /** Display label for the default call surface (e.g. the conversation or game name). */
   label?: string;
   /** conv only: the ring type, persisted so a post-navigation resume can restore signaling state. */
@@ -86,9 +94,18 @@ interface PersistedGameCall {
   label?: string;
   savedAt: number;
 }
-type PersistedCall = PersistedConvCall | PersistedGameCall;
+type PersistedCall = (PersistedConvCall | PersistedGameCall) & { mic?: boolean; cam?: boolean; alias?: string };
+const idleInput = { pending: false, pendingSince: null as number | null, error: null as string | null };
 
 interface CallState {
+  inputs: Record<CallInput, typeof idleInput>;
+  preview: LocalVideoTrack | null;
+  microphoneLabel: string | null;
+  microphoneNotice: string | null;
+  microphoneLost: boolean;
+  skipCamera: () => void;
+  useSystemMicrophone: () => Promise<void>;
+  prepareOutgoingCamera: (conversationId: string | null) => void;
   status: CallMediaStatus;
   kind: CallKind | null;
   /** `conv:<conversationId>` or `game:<game>:<room>` — stable id of the current call. */
@@ -115,7 +132,7 @@ interface CallState {
   joinGameRoom: (game: string, room: string, opts?: CallJoinOpts) => Promise<boolean>;
   /** Disconnect media and clear persistence. Signaling-aware callers should prefer
    *  `mygame.call.leave()` / chatStore.hangup(), which also notify the chat service. */
-  leave: () => void;
+  leave: (reason?: string) => void;
 
   setMic: (on: boolean) => Promise<void>;
   setCam: (on: boolean) => Promise<void>;
@@ -143,7 +160,7 @@ interface CallState {
   dismissInvite: () => void;
 
   /** Re-join the call this browser was in before a page navigation: `?call=` URL param first
-   *  (cross-origin handoff), then localStorage (same-origin). Called by `mygame.init()`. */
+   *  (cross-origin handoff), then this tab's saved call. Called by `mygame.init()`. */
   resume: () => Promise<void>;
 }
 
@@ -168,8 +185,9 @@ let currentPersist: PersistedCall | null = null;
 const persist = (c: PersistedCall | null): void => {
   currentPersist = c;
   try {
-    if (c) localStorage.setItem(PERSIST_KEY, JSON.stringify(c));
-    else localStorage.removeItem(PERSIST_KEY);
+    if (c) sessionStorage.setItem(PERSIST_KEY, JSON.stringify(c));
+    else sessionStorage.removeItem(PERSIST_KEY);
+    localStorage.removeItem(PERSIST_KEY);
   } catch {
     /* storage unavailable — resume just won't work */
   }
@@ -177,14 +195,15 @@ const persist = (c: PersistedCall | null): void => {
 
 const loadPersisted = (): PersistedCall | null => {
   try {
-    const raw = localStorage.getItem(PERSIST_KEY);
+    const inTab = sessionStorage.getItem(PERSIST_KEY);
+    const raw = inTab ?? localStorage.getItem(PERSIST_KEY);
     if (!raw) return null;
     const c = JSON.parse(raw) as PersistedCall;
     if (typeof c.savedAt !== 'number' || Date.now() - c.savedAt > PERSIST_MAX_AGE_MS) {
-      localStorage.removeItem(PERSIST_KEY);
+      persist(null);
       return null;
     }
-    return c;
+    return inTab ? c : { ...c, mic: false, cam: false };
   } catch {
     return null;
   }
@@ -205,36 +224,32 @@ const parseCallKey = (raw: string): PersistedCall | null => {
   return null;
 };
 
-/** Last-picked capture device ids, persisted by the in-call DeviceMenu (`DEVICE_KEYS`). A stale id
- *  is harmless — passed as a string it's an `ideal` constraint, so the browser falls back if gone. */
-const savedDevice = (key: string): string | undefined => {
-  try {
-    return localStorage.getItem(key) ?? undefined;
-  } catch {
-    return undefined;
-  }
+const persistedKey = (call: PersistedCall): string => call.kind === 'conv'
+  ? `conv:${call.conversationId}` : `game:${call.game}:${call.room}`;
+
+const videoCaptureOptions = () => {
+  const camId = readCallDevice(DEVICE_KEYS.cam);
+  return { resolution: VideoPresets.h720.resolution, ...(camId ? { deviceId: { ideal: camId } } : {}) };
 };
 
-/** A LiveKit room tuned for multi-party: adaptiveStream pauses/downscales offscreen video, dynacast
- *  stops publishing unused simulcast layers, and simulcast + audio processing keep quality up on
- *  constrained links. Used by every join path. */
 const createCallRoom = (): Room => {
-  const camId = savedDevice('mygame:call:cam');
-  const micId = savedDevice('mygame:call:mic');
-  const speakerId = savedDevice('mygame:call:speaker');
+  const micId = readCallDevice(DEVICE_KEYS.mic);
+  const speakerId = readCallDevice(DEVICE_KEYS.speaker);
   return new Room({
+    disconnectOnPageLeave: false,
     adaptiveStream: true,
     dynacast: true,
-    videoCaptureDefaults: { resolution: VideoPresets.h720.resolution, ...(camId ? { deviceId: camId } : {}) },
+    videoCaptureDefaults: videoCaptureOptions(),
     audioCaptureDefaults: {
       echoCancellation: true,
       noiseSuppression: true,
       autoGainControl: true,
-      ...(micId ? { deviceId: micId } : {}),
+      ...(micId ? { deviceId: { ideal: micId } } : {}),
     },
     // Default speaker (sinkId) — browsers without setSinkId (iOS Safari) just ignore it.
     ...(speakerId ? { audioOutput: { deviceId: speakerId } } : {}),
     publishDefaults: {
+      stopMicTrackOnMute: true,
       simulcast: true,
       videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360],
       screenShareEncoding: ScreenSharePresets.h1080fps15.encoding,
@@ -293,39 +308,35 @@ const detachFromContainer = (el: HTMLElement): void => {
 const attachTrackTo = (track: Track, el: HTMLElement): void => {
   if (attachedEl.get(el)?.track === track) return;
   detachFromContainer(el);
-  const media = track.attach();
-  media.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
-  // Camera tracks are video-only; muting is belt-and-braces so no container ever double-plays audio
-  // (playback is owned by RoomAudioRenderer + per-participant setVolume).
-  (media as HTMLVideoElement).muted = true;
-  el.appendChild(media);
-  attachedEl.set(el, { track, media });
+  const video = document.createElement('video');
+  video.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
+  video.muted = true;
+  video.playsInline = true;
+  el.appendChild(video);
+  track.attach(video);
+  attachedEl.set(el, { track, media: video });
 };
 
 /** The camera track for `accountId` — across devices, the first device of that account that's
  *  actually publishing a camera (so PC-plays / phone-streams-camera resolves to the phone). */
-const cameraTrackOf = (accountId: string): Track | null => {
+const cameraTrackOf = (accountId: string, excluded?: Participant | Track): Track | null => {
   if (!callRoom) return null;
   for (const p of [callRoom.localParticipant, ...callRoom.remoteParticipants.values()]) {
-    if (accountOf(p) !== accountId) continue;
-    const track = p.getTrackPublication(Track.Source.Camera)?.track;
-    if (track) return track;
+    if (accountOf(p) !== accountId || p === excluded) continue;
+    const publication = p.getTrackPublication(Track.Source.Camera);
+    if (publication?.track && !publication.isMuted && publication.track !== excluded) return publication.track;
   }
   return null;
 };
 
-const attachToTargets = (accountId: string): void => {
+const attachToTargets = (accountId: string, excluded?: Participant | Track): void => {
   const targets = videoTargets.get(accountId);
   if (!targets?.size) return;
-  const track = cameraTrackOf(accountId);
-  if (!track) return;
-  for (const el of targets) attachTrackTo(track, el);
-};
-
-const detachTargets = (accountId: string): void => {
-  const targets = videoTargets.get(accountId);
-  if (!targets) return;
-  for (const el of targets) detachFromContainer(el);
+  const track = cameraTrackOf(accountId, excluded);
+  for (const el of targets) {
+    if (track) attachTrackTo(track, el);
+    else detachFromContainer(el);
+  }
 };
 
 const detachAll = (): void => {
@@ -352,6 +363,27 @@ const toCallParticipant = (p: Participant, isLocal: boolean): CallParticipant =>
 };
 
 export const useCallStore = create<CallState>((set, get) => {
+  let micWanted = false;
+  let micHealthTimer: ReturnType<typeof setInterval> | undefined;
+  const syncMicrophone = (): void => {
+    if (!callRoom) return;
+    const local = callRoom.localParticipant;
+    const track = local.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
+    const name = local.isMicrophoneEnabled && track && track.readyState !== 'ended'
+      ? track.label || 'Системный микрофон' : null;
+    const previous = get();
+    if (micWanted && !previous.inputs.mic.pending) {
+      if (!name && previous.microphoneLabel) {
+        set({ microphoneLabel: null, microphoneLost: true, microphoneNotice: 'Связь с микрофоном прервалась.' });
+        return;
+      }
+      if (name && (previous.microphoneLost || (previous.microphoneLabel && name !== previous.microphoneLabel))) {
+        set({ microphoneLabel: name, microphoneLost: false, microphoneNotice: `Теперь используется микрофон · ${name}` });
+        return;
+      }
+    }
+    if (name !== previous.microphoneLabel) set({ microphoneLabel: name });
+  };
   const syncParticipants = (): void => {
     if (!callRoom) {
       set({ participants: [] });
@@ -361,6 +393,7 @@ export const useCallStore = create<CallState>((set, get) => {
       toCallParticipant(callRoom.localParticipant, true),
       ...[...callRoom.remoteParticipants.values()].map((p) => toCallParticipant(p, false)),
     ];
+    syncMicrophone();
     set({ participants: list });
   };
 
@@ -375,9 +408,17 @@ export const useCallStore = create<CallState>((set, get) => {
   };
 
   const wireRoom = (room: Room): void => {
+    const inspectMicrophone = () => {
+      if (callRoom === room && micWanted && !globalThis.document?.hidden) syncMicrophone();
+    };
+    // Some devices change the live native track without delivering an ended/devicechange event.
+    // Only read the current publication. This never acquires or unmutes a device.
+    micHealthTimer = setInterval(inspectMicrophone, 1200);
+    room.on(RoomEvent.MediaDevicesChanged, inspectMicrophone);
+    room.on(RoomEvent.ActiveDeviceChanged, syncParticipants);
     room.on(RoomEvent.ParticipantConnected, () => syncParticipants());
     room.on(RoomEvent.ParticipantDisconnected, (p) => {
-      detachTargets(accountOf(p));
+      attachToTargets(accountOf(p), p);
       syncParticipants();
     });
     room.on(RoomEvent.TrackSubscribed, (_track, pub: TrackPublication, participant) => {
@@ -385,20 +426,43 @@ export const useCallStore = create<CallState>((set, get) => {
       if (pub.kind === Track.Kind.Audio) applyPlayback(accountOf(participant));
       syncParticipants();
     });
-    room.on(RoomEvent.TrackUnsubscribed, (_track, pub: TrackPublication, participant) => {
-      if (pub.source === Track.Source.Camera) detachTargets(accountOf(participant));
+    room.on(RoomEvent.TrackUnsubscribed, (track, pub: TrackPublication, participant) => {
+      if (pub.source === Track.Source.Camera) attachToTargets(accountOf(participant), track);
       syncParticipants();
     });
     room.on(RoomEvent.LocalTrackPublished, (pub) => {
+      if (pub.source === Track.Source.Microphone) {
+        pub.track?.on(TrackEvent.Ended, inspectMicrophone);
+        pub.track?.on(TrackEvent.Restarted, inspectMicrophone);
+      }
       if (pub.source === Track.Source.Camera) attachToTargets(accountOf(room.localParticipant));
       syncParticipants();
     });
     room.on(RoomEvent.LocalTrackUnpublished, (pub) => {
-      if (pub.source === Track.Source.Camera) detachTargets(accountOf(room.localParticipant));
+      if (pub.source === Track.Source.Microphone) {
+        pub.track?.off(TrackEvent.Ended, inspectMicrophone);
+        pub.track?.off(TrackEvent.Restarted, inspectMicrophone);
+      }
+      if (pub.source === Track.Source.Camera) attachToTargets(accountOf(room.localParticipant), room.localParticipant);
       syncParticipants();
     });
-    room.on(RoomEvent.TrackMuted, () => syncParticipants());
-    room.on(RoomEvent.TrackUnmuted, () => syncParticipants());
+    const refreshTrack = (pub: TrackPublication, participant: Participant): void => {
+      if (callRoom !== room) return;
+      if (pub.source === Track.Source.Camera) attachToTargets(accountOf(participant));
+      const input = pub.source === Track.Source.Camera ? 'cam' : pub.source === Track.Source.Microphone ? 'mic' : null;
+      if (input && participant === room.localParticipant && !get().inputs[input].pending) {
+        if (pub.isMuted) {
+          setInputState(input, false, inputHelp(input, 'failed'));
+          if (currentPersist) persist({ ...currentPersist, [input]: false });
+        } else {
+          setInputState(input, false);
+          if (currentPersist) persist({ ...currentPersist, [input]: true });
+        }
+      }
+      syncParticipants();
+    };
+    room.on(RoomEvent.TrackMuted, refreshTrack);
+    room.on(RoomEvent.TrackUnmuted, refreshTrack);
     room.on(RoomEvent.ActiveSpeakersChanged, () => syncParticipants());
     room.on(RoomEvent.DataReceived, (payload) => {
       try {
@@ -427,96 +491,219 @@ export const useCallStore = create<CallState>((set, get) => {
     });
   };
 
-  const joinInternal = async (
+  let connection: Promise<boolean> | null = null;
+  let skippedConversation: string | null = null;
+  let outgoing: { id: string; camera: Promise<LocalVideoTrack> } | null = null;
+  const prepareOutgoingCamera = (conversationId: string | null) => {
+    skippedConversation = null;
+    if (outgoing) {
+      // Disposing a pending prompt must also release a later grant.
+      void outgoing.camera.then(track => track.stop(), () => {});
+      outgoing = null;
+      set({ preview: null });
+      setInputState('cam', false);
+    }
+    if (!conversationId || callRoom) return;
+    setInputState('cam', true);
+    const camera = createLocalVideoTrack(videoCaptureOptions());
+    outgoing = { id: conversationId, camera };
+    void camera.then(track => {
+      if (outgoing?.camera === camera) {
+        set({ preview: track });
+        setInputState('cam', false);
+      }
+    }, error => {
+      if (outgoing?.camera === camera) setInputState('cam', false, inputHelp('cam', inputProblem(error)));
+    });
+  };
+  let navigating = false;
+  const onPageHide = () => {
+    navigating = true;
+    try { get().leave(); } finally { navigating = false; }
+  };
+  const staged = new Map<CallInput, LocalTrack>();
+  const inputRevision = { mic: 0, cam: 0 };
+  const setInputState = (kind: CallInput, pending: boolean, error: string | null = null) =>
+    set((s) => ({ inputs: { ...s.inputs, [kind]: {
+      pending, error, pendingSince: pending ? s.inputs[kind].pendingSince ?? Date.now() : null,
+    } } }));
+
+  const changeInput = async (kind: CallInput, enabled: boolean, systemMic: boolean): Promise<void> => {
+    const room = callRoom;
+    if (!room) return;
+    const revision = ++inputRevision[kind];
+    const current = () => callRoom === room && revision === inputRevision[kind];
+    const local = room.localParticipant;
+    const source = kind === 'mic' ? Track.Source.Microphone : Track.Source.Camera;
+    let captured: LocalTrack | undefined;
+    if (kind === 'mic') {
+      micWanted = enabled;
+      set({ microphoneLost: false, microphoneNotice: null });
+    }
+    setInputState(kind, true);
+    if (!enabled && currentPersist) persist({ ...currentPersist, [kind]: false });
+    try {
+      const existing = local.getTrackPublication(source)?.track;
+      // Reacquire interrupted inputs through the cancellable capture path. A muted camera
+      // must not unmute its old publication when a dismissed OS prompt eventually resolves.
+      if (enabled && existing && (systemMic || existing.mediaStreamTrack.readyState === 'ended'
+        || existing.mediaStreamTrack.muted || (kind === 'cam' && existing.isMuted))) {
+        await local.unpublishTrack(existing);
+        if (!current()) return;
+      }
+      if (systemMic) {
+        await room.switchActiveDevice('audioinput', 'default', false);
+        if (!current()) return;
+      }
+      if (enabled && !local.getTrackPublication(source)) {
+        const ready = connection;
+        if (kind === 'cam' && outgoing && outgoing.id === get().conversationId) {
+          const prepared = outgoing;
+          outgoing = null; // Transfer ownership, including a still-pending permission request.
+          captured = await prepared.camera;
+        } else {
+          [captured] = await local.createTracks({ audio: kind === 'mic', video: kind === 'cam' });
+        }
+        if (!captured) throw new Error('Empty capture');
+        if (!current()) return;
+        staged.set(kind, captured);
+        if (kind === 'cam') set({ preview: captured as LocalVideoTrack });
+        if (!(await ready) || !current()) return;
+        await local.publishTrack(captured, { source });
+        if (!current()) {
+          await local.unpublishTrack(captured);
+          return;
+        }
+        staged.delete(kind);
+        captured = undefined; // The room now owns this track until unpublish/disconnect.
+      } else {
+        if (!enabled) staged.get(kind)?.stop();
+        if (kind === 'mic') await local.setMicrophoneEnabled(enabled);
+        else await local.setCameraEnabled(enabled);
+      }
+      if (current()) {
+        if (enabled && !(kind === 'mic' ? local.isMicrophoneEnabled : local.isCameraEnabled)) {
+          throw new Error('Input stopped before publishing');
+        }
+        if (currentPersist) persist({ ...currentPersist, [kind]: enabled });
+        syncParticipants();
+        setInputState(kind, false);
+      }
+    } catch (error) {
+      if (current()) {
+        setInputState(kind, false, inputHelp(kind, inputProblem(error)));
+        throw error;
+      }
+    } finally {
+      if (captured) {
+        captured.stop();
+        if (staged.get(kind) === captured) staged.delete(kind);
+      }
+      if (current() && kind === 'cam') set({ preview: null });
+    }
+  };
+
+  const operations = new Map<CallInput, { enabled: boolean; done: Promise<void> }>();
+  const setInput = (kind: CallInput, enabled: boolean, systemMic = false): Promise<void> => {
+    const previous = operations.get(kind);
+    if (previous?.enabled === enabled) return previous.done;
+    const room = callRoom;
+    const run = () => callRoom === room && operations.get(kind) === operation ? changeInput(kind, enabled, systemMic) : undefined;
+    // Disabling invalidates a pending capture immediately. A subsequent enable waits for the mute.
+    const operation = { enabled, done: Promise.resolve() };
+    operations.set(kind, operation);
+    const result = enabled && previous ? previous.done.then(run, run) : changeInput(kind, enabled, systemMic);
+    operation.done = result.finally(() => {
+      if (operations.get(kind) === operation) operations.delete(kind);
+    });
+    return operation.done;
+  };
+
+  const joinInternal = (
     kind: CallKind,
     callKey: string,
     persistAs: PersistedCall,
     tokenReq: () => Promise<chat.CallTokenResponse | null>,
     opts: CallJoinOpts,
   ): Promise<boolean> => {
-    if (get().callKey === callKey && get().status !== 'idle') return true; // idempotent re-join
+    if (get().callKey === callKey && connection) return connection;
     if (callRoom) get().leave();
-
+    let room: Room;
+    try {
+      room = createCallRoom();
+    } catch {
+      get().leave('Этот браузер не смог открыть звонок. Попробуйте Safari или Chrome.');
+      return Promise.resolve(false);
+    }
+    callRoom = room;
+    if (typeof window !== 'undefined') window.addEventListener?.('pagehide', onPageHide);
+    wireRoom(room);
     set({
       status: 'connecting',
       kind,
       callKey,
-      conversationId: kind === 'conv' ? (persistAs as PersistedConvCall).conversationId : null,
-      callType: (kind === 'conv' ? (opts.type ?? 'video') : 'video') as chat.CallType,
+      conversationId: persistAs.kind === 'conv' ? persistAs.conversationId : null,
+      callType: opts.type ?? 'video',
       label: opts.label ?? null,
       error: null,
     });
 
-    const token = await tokenReq();
-    if (!token) {
-      set({ status: 'idle', kind: null, callKey: null, conversationId: null, error: 'failed to join call' });
-      return false;
-    }
-    // A game room bound to a conversation call carries the binder's name for it ("Лобби Свояк" etc).
-    // Only fill in what the caller didn't name itself.
-    if (!opts.label && token.label) set({ label: token.label });
-
-    const room = createCallRoom();
-    wireRoom(room);
-    try {
-      await room.connect(token.url, token.token);
-    } catch (err) {
-      room.disconnect();
-      set({ status: 'idle', kind: null, callKey: null, conversationId: null, error: String(err) });
-      return false;
-    }
-    callRoom = room;
-
-    // Device enablement is non-fatal (a denied mic must not kick you out of the room — you can
-    // still listen/watch, e.g. as a spectator) — unlike connect() above, which is.
-    try {
-      await room.localParticipant.setMicrophoneEnabled(opts.mic ?? true);
-    } catch {
-      set({ error: 'Микрофон недоступен' });
-    }
-    if (opts.cam) {
+    const connect = async (): Promise<boolean> => {
       try {
-        await room.localParticipant.setCameraEnabled(true);
+        const token = await tokenReq();
+        if (callRoom !== room) return false;
+        if (!token) throw new Error('No call token');
+        if (!opts.label && token.label) set({ label: token.label });
+        await room.connect(token.url, token.token);
       } catch {
-        set({ error: 'Камера недоступна' });
+        if (callRoom === room) get().leave('Не удалось подключиться к звонку. Проверьте соединение и попробуйте снова.');
+        return false;
       }
-    }
-
-    // Unexpected teardown (server drop, or give-up after auto-reconnect). Intentional exits null
-    // `callRoom` first (leave()), so this guard skips those and only fires on real failures.
-    room.once(RoomEvent.Disconnected, () => {
-      if (callRoom !== room) return;
-      callRoom = null;
-      persist(null);
-      detachAll();
-      set({
-        status: 'idle',
-        kind: null,
-        callKey: null,
-        conversationId: null,
-        boundGame: null,
-        participants: [],
-        error: 'Соединение со звонком потеряно',
+      if (callRoom !== room) return false;
+      room.once(RoomEvent.Disconnected, () => {
+        if (callRoom === room) get().leave('Соединение со звонком потеряно');
       });
-    });
-
-    persist({ ...persistAs, savedAt: Date.now() });
-    if (persistTimer) clearInterval(persistTimer);
-    persistTimer = setInterval(() => {
-      if (currentPersist) persist({ ...currentPersist, savedAt: Date.now() });
-    }, 60_000);
-
-    set({ status: 'connected' });
-    syncParticipants();
-    // Attach anything already published (tracks that arrived before/during connect).
-    for (const p of [callRoom.localParticipant, ...callRoom.remoteParticipants.values()]) {
-      attachToTargets(accountOf(p));
-      applyPlayback(accountOf(p));
+      if (opts.persist !== false) {
+        persist({ ...persistAs, mic: false, cam: false, savedAt: Date.now() });
+        persistTimer = setInterval(() => {
+          if (currentPersist) persist({ ...currentPersist, savedAt: Date.now() });
+        }, 60_000);
+      }
+      set({ status: 'connected' });
+      syncParticipants();
+      for (const p of [room.localParticipant, ...room.remoteParticipants.values()]) {
+        attachToTargets(accountOf(p));
+        applyPlayback(accountOf(p));
+      }
+      return true;
+    };
+    connection = connect();
+    // Start capture in the join gesture. Each permission and the transport settle independently.
+    if (opts.cam && !(persistAs.kind === 'conv' && skippedConversation === persistAs.conversationId)) {
+      void setInput('cam', true).catch(() => {});
     }
-    return true;
+    skippedConversation = null;
+    if (opts.mic ?? true) void setInput('mic', true).catch(() => {});
+    return connection;
   };
 
   return {
+    inputs: { mic: idleInput, cam: idleInput },
+    preview: null,
+    microphoneLabel: null,
+    microphoneNotice: null,
+    microphoneLost: false,
+    useSystemMicrophone: () => setInput('mic', true, true),
+    skipCamera: () => {
+      if (callRoom) {
+        void setInput('cam', false).catch(() => {});
+      } else if (outgoing) {
+        const id = outgoing.id;
+        prepareOutgoingCamera(null);
+        skippedConversation = id;
+      }
+    },
+    prepareOutgoingCamera,
     status: 'idle',
     kind: null,
     callKey: null,
@@ -547,15 +734,24 @@ export const useCallStore = create<CallState>((set, get) => {
         opts,
       ),
 
-    leave: () => {
-      persist(null);
+    leave: (reason) => {
+      prepareOutgoingCamera(null);
+      operations.clear();
+      micWanted = false;
+      clearInterval(micHealthTimer);
+      connection = null;
+      if (typeof window !== 'undefined') window.removeEventListener?.('pagehide', onPageHide);
+      for (const track of staged.values()) track.stop();
+      staged.clear();
+      if (navigating) currentPersist = null; // Keep the tab's handoff for the next document.
+      else persist(null);
       if (persistTimer) {
         clearInterval(persistTimer);
         persistTimer = null;
       }
       const room = callRoom;
       callRoom = null; // before disconnect, so the once-Disconnected guard treats this as intentional
-      room?.disconnect();
+      void room?.disconnect();
       detachAll();
       set({
         status: 'idle',
@@ -567,23 +763,20 @@ export const useCallStore = create<CallState>((set, get) => {
         boundGame: null,
         participants: [],
         embedded: false,
-        error: null,
+        inputs: { mic: idleInput, cam: idleInput },
+        preview: null,
+        microphoneLabel: null,
+        microphoneLost: false,
+        microphoneNotice: null,
+        error: reason ?? null,
         // Приглашение живёт только внутри звонка: без этого модалка «Присоединиться»
         // висела бы и после выхода, ведя в комнату, которой для нас больше нет.
         pendingInvite: null,
       });
     },
 
-    setMic: async (on) => {
-      if (!callRoom) return;
-      await callRoom.localParticipant.setMicrophoneEnabled(on);
-      syncParticipants();
-    },
-    setCam: async (on) => {
-      if (!callRoom) return;
-      await callRoom.localParticipant.setCameraEnabled(on);
-      syncParticipants();
-    },
+    setMic: (on) => setInput('mic', on),
+    setCam: (on) => setInput('cam', on),
     setScreenShare: async (on) => {
       if (!callRoom) return;
       try {
@@ -635,7 +828,10 @@ export const useCallStore = create<CallState>((set, get) => {
         ...(label ? { label } : {}),
       });
       const ok = res?.ok ?? false;
-      if (ok) set({ boundGame: { game, room, label: label ?? null } });
+      if (ok && get().callKey === callKey) {
+        set({ boundGame: { game, room, label: label ?? null } });
+        if (currentPersist) persist({ ...currentPersist, alias: `game:${game}:${room}` });
+      }
       return ok;
     },
 
@@ -645,7 +841,13 @@ export const useCallStore = create<CallState>((set, get) => {
       // Drop the local marker even on a failed request: the game is over either way, and a stale
       // "this call is that game's lobby" title is worse than losing the retry.
       const bound = get().boundGame;
-      if (bound && bound.game === game && bound.room === room) set({ boundGame: null });
+      if (bound && bound.game === game && bound.room === room) {
+        set({ boundGame: null });
+        if (currentPersist) {
+          const { alias: _alias, ...rest } = currentPersist;
+          persist(rest);
+        }
+      }
       return ok;
     },
 
@@ -684,16 +886,18 @@ export const useCallStore = create<CallState>((set, get) => {
       } catch {
         /* ignore */
       }
-      target ??= loadPersisted();
+      const saved = loadPersisted();
+      if (!target || (saved && persistedKey(target) === persistedKey(saved))) target = saved;
+      else if (saved && persistedKey(target) === saved.alias) target = { ...target, mic: saved.mic === true, cam: saved.cam === true };
       if (!target) return;
+      const inputs = { mic: target.mic === true, cam: target.cam === true, ...(target.label ? { label: target.label } : {}) };
       if (target.kind === 'game') {
-        await get().joinGameRoom(target.game, target.room, { mic: true, ...(target.label ? { label: target.label } : {}) });
+        await get().joinGameRoom(target.game, target.room, inputs);
       } else {
         // Media rejoins here; chatStore re-registers the signaling side (callAccept) once its socket
         // connects and notices this conv call is live — see chatStore's 'connect' handler.
         await get().joinConversation(target.conversationId, {
-          mic: true,
-          ...(target.label ? { label: target.label } : {}),
+          ...inputs,
           ...(target.type ? { type: target.type } : {}),
         });
       }

@@ -1,22 +1,19 @@
-/* Values follow @mygame/ui-kit tokens (packages/ui-kit/src/tokens.ts) — Inter Variable is
-   self-hosted via @fontsource-variable/inter, imported in src/main.tsx. */
-
 :root {
-  --bg-dark: #0a0d14; /* ui-kit panelDeep */
+  --bg-dark: var(--mg-surface-deep);
   --bg-card: rgba(15, 18, 26, 0.6); /* ui-kit panelSolid family, glass alpha */
   --bg-card-hover: rgba(30, 37, 52, 0.8); /* ui-kit panelHover family */
   --bg-input: rgba(10, 13, 20, 0.8); /* ui-kit panelDeep (input wells) */
-  --border-color: rgba(140, 165, 210, 0.16); /* ui-kit panelBorder */
+  --border-color: var(--mg-border);
   --border-active: rgba(76, 154, 255, 0.5); /* accent @ 50% */
-  --text-main: #eef2f9; /* ui-kit textPrimary */
-  --text-muted: #98a4b8; /* ui-kit textMuted */
-  --accent: #4c9aff; /* ui-kit accent */
-  --accent-hover: #2f7fe0; /* ui-kit accentMuted */
-  --danger: #ef5350; /* ui-kit negative */
+  --text-main: var(--mg-text);
+  --text-muted: var(--mg-text-muted);
+  --accent: var(--mg-accent);
+  --accent-hover: var(--mg-accent-muted);
+  --danger: var(--mg-danger);
   --danger-hover: #e53935;
-  --success: #3fce7a; /* ui-kit positive */
-  --warning: #f0a93c; /* ui-kit warning */
-  --overlay: rgba(4, 6, 10, 0.72); /* ui-kit overlay (modal scrims) */
+  --success: var(--mg-positive);
+  --warning: var(--mg-warning);
+  --overlay: var(--mg-overlay);
   --glass-blur: blur(12px);
 }
 
@@ -32,7 +29,7 @@ body {
     radial-gradient(circle at 15% 50%, rgba(76, 154, 255, 0.05), transparent 25%),
     radial-gradient(circle at 85% 30%, rgba(124, 108, 240, 0.05), transparent 25%);
   color: var(--text-main);
-  font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: var(--mg-font);
   min-height: 100vh;
 }
 

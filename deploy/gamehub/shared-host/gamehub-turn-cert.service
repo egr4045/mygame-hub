@@ -1,0 +1,7 @@
+[Unit]
+Description=Install renewed GAMEHUB TURN certificate
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/gamehub/sync-turn-cert.sh

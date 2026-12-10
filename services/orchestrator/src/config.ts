@@ -1,4 +1,5 @@
 import type { GameManifest } from './manifest.js';
+import { gameCatalog } from '@mygame/shared-types/game-catalog';
 
 export interface ServiceConfig {
   readonly service: string;
@@ -15,6 +16,14 @@ export interface ServiceConfig {
 
 /** Game registry from env. Add a game = one entry here (+ its compose). */
 const defaultGames = (): GameManifest[] => [
+  {
+    id: 'islands',
+    name: 'Острова',
+    composeDir: process.env.ISLANDS_GAME_DIR ?? '/root/gamehub/deploy/islands',
+    composeProject: 'islands-game',
+    activityUrl: process.env.ISLANDS_ACTIVITY_URL ?? 'http://islands:5220/metrics',
+    idleMs: 10 * 60 * 1000,
+  },
   {
     id: 'civa',
     name: 'CIVA',
@@ -46,7 +55,9 @@ export const loadConfig = (): ServiceConfig => ({
   service: 'orchestrator',
   port: Number(process.env.ORCHESTRATOR_PORT ?? 8090),
   reaperMs: Number(process.env.REAPER_MS ?? 30_000),
-  games: defaultGames(),
+  games: defaultGames().filter((manifest) =>
+    gameCatalog.some((game) => game.id === manifest.id && game.status === 'playable'),
+  ),
   jwtSecret: process.env.JWT_SECRET ?? 'dev-only-change-me',
   jwtIssuer: process.env.JWT_ISSUER ?? 'gamehub',
   databaseUrl: process.env.DATABASE_URL,

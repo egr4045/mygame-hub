@@ -1,48 +1,57 @@
-/**
- * The library "Play" flow, shared by the desktop hub and the mobile shell so neither reimplements
- * it: record the launch, wake the game (orchestrator), mint a one-time SSO handoff and navigate to
- * the game's own origin carrying it (`?pt=`). Games with neither `path` nor `externalPort` configured
- * have no origin to open — the legacy `onNoOrigin` fallback (desktop's `selectGame`) handles those.
- *
- * If the player is in a call, the call key rides along as `?call=` so the game's `resume()` rejoins
- * the very same LiveKit room — the party keeps talking across the navigation. Without it the carry-in
- * would depend on the game sharing our origin (localStorage `gamehub.activeCall`), which is only true
- * for `path`-routed games in prod, not for `externalPort` ones or local dev.
- *
- * Игры живут по требованию, поэтому между кликом и переходом есть окно, в котором шлюз отдаёт 502.
- * Его закрывают две вещи: заставка с полосой загрузки и проверка готовности перед навигацией.
- */
 import type { GameInfo } from './games.js';
+import type { InviteRole } from '@mygame/protocol';
 import { getGameOrigin } from './games.js';
-import { enterGame } from '../net/orchestratorClient.js';
 import { showLaunchOverlay } from './launchOverlay.js';
-import { getHandoff, recordGameEnter, useCallStore, waitGameReady } from '@mygame/sdk';
+import { getHandoff, recordGameEnter, useCallStore, wakeGame, waitGameReady } from '@mygame/sdk';
 
-export const enterAndPlayGame = (game: GameInfo, onNoOrigin?: (gameId: string) => void): void => {
-  void recordGameEnter(game.id); // best-effort; a failed write just means stale "last played"
+interface LaunchOptions {
+  room?: string;
+  role?: InviteRole;
+  callKey?: string;
+  onNoOrigin?: ((gameId: string) => void) | undefined;
+}
+
+export async function launchGame(game: GameInfo, options: LaunchOptions = {}): Promise<void> {
+  if (document.getElementById('mygame-launch-overlay')) return;
   const base = getGameOrigin(game);
   if (!base) {
-    onNoOrigin?.(game.id);
+    options.onNoOrigin?.(game.id);
     return;
   }
-  const overlay = showLaunchOverlay(game.name);
-  void (async () => {
-    try {
-      await enterGame(game.id);
-      const ready = await waitGameReady(`${base}/`);
-      if (!ready) {
-        overlay.fail('Игра не отвечает. Попробуйте ещё раз через минуту.');
-        return;
-      }
-      const handoff = await getHandoff();
-      const url = new URL(`${base}/`);
-      if (handoff) url.searchParams.set('pt', handoff);
-      const { callKey, status } = useCallStore.getState();
-      if (callKey && status !== 'idle') url.searchParams.set('call', callKey);
-      overlay.finish();
-      window.location.href = url.toString();
-    } catch (e) {
-      overlay.fail(e instanceof Error ? e.message : 'Неизвестная ошибка');
+  if (!options.room) void recordGameEnter(game.id);
+  const overlay = showLaunchOverlay(game, options.room, () => void launchGame(game, options));
+  try {
+    await wakeGame(game.id, overlay.signal);
+    if (overlay.signal.aborted) return;
+    overlay.update('Проверяем готовность игры…', 'checking');
+    const url = new URL(`${base}/`);
+    const ready = await waitGameReady(url.href, undefined, overlay.signal);
+    if (overlay.signal.aborted) return;
+    if (!ready) {
+      overlay.fail('Игра пока не отвечает. Попробуйте ещё раз.');
+      return;
     }
-  })();
-};
+    overlay.update('Подготавливаем вход…', 'session');
+    const handoff = await getHandoff(overlay.signal);
+    if (overlay.signal.aborted) return;
+    if (!handoff) {
+      overlay.fail('Не удалось подтвердить вход в аккаунт. Попробуйте ещё раз.');
+      return;
+    }
+    url.searchParams.set('pt', handoff);
+    if (options.room) url.searchParams.set('join', options.room);
+    if (options.role === 'spectator') url.searchParams.set('spectate', '1');
+    const call = useCallStore.getState();
+    const key = options.callKey ?? (call.status !== 'idle' ? call.callKey : null);
+    if (key) url.searchParams.set('call', key);
+    overlay.update(options.room ? 'Открываем лобби…' : 'Открываем игру…', 'ready');
+    await overlay.entered;
+    if (!overlay.signal.aborted) window.location.assign(url.href);
+  } catch {
+    if (!overlay.signal.aborted) overlay.fail('Не удалось открыть игру. Проверьте соединение и повторите.');
+  }
+}
+
+export function enterAndPlayGame(game: GameInfo, onNoOrigin?: (gameId: string) => void): void {
+  void launchGame(game, { onNoOrigin });
+}

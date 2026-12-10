@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [react()],
   // Prod deploys this behind a path (mygame-quiz.ru/example-game/) rather than a dedicated
   // origin — Vite needs to know that prefix so asset URLs in the built HTML resolve correctly.
@@ -14,10 +14,15 @@ export default defineConfig({
   },
   resolve: {
     dedupe: ['react', 'react-dom'],
-    alias: {
-      // Consume the SDK from source (HMR, no build step) — same pattern the hub uses. A real game
-      // installed from npm would instead get this via its normal dependency resolution.
-      '@mygame/sdk': fileURLToPath(new URL('../../packages/sdk/src/index.ts', import.meta.url)),
-    },
+    alias:
+      command === 'serve'
+        ? {
+            // Consume the SDK from source (HMR, no build step) — same pattern the hub uses. A real game
+            // installed from npm would instead get this via its normal dependency resolution.
+            '@mygame/sdk': fileURLToPath(
+              new URL('../../packages/sdk/src/index.ts', import.meta.url),
+            ),
+          }
+        : {},
   },
-});
+}));

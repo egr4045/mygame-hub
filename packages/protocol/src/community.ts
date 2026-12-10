@@ -9,7 +9,7 @@ import { z } from 'zod';
  * `is_admin` flag (an account-level flag shared across every service, not a community-specific
  * allowlist — see `services/community/src/adminCheck.ts`) — patch notes are curated, not user content.
  * Discussion reads are public; creating a thread/post requires only a valid access token (the same
- * posture as chat/achievements — no per-game moderation yet, see docs/STATUS.md).
+ * posture as chat/achievements — no per-game moderation yet).
  */
 
 export const changelogEntry = z.object({

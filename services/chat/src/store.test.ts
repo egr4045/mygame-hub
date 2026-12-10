@@ -36,7 +36,7 @@ describe('chat store — DMs', () => {
     const s = createMemoryChatStore();
     s.upsertAccount('a', 'Mara');
     s.upsertAccount('b', 'Wei');
-    const conv = s.openDm('a', 'b');
+    s.openDm('a', 'b');
     expect(s.threads('a')[0]).toMatchObject({ name: 'Wei' });
     expect(s.threads('b')[0]).toMatchObject({ name: 'Mara' });
   });

@@ -8,7 +8,6 @@ import { useFriendSearch } from '../state/useFriendSearch.js';
 import { UserProfileModal, type ProfileTarget } from './UserProfileModal.js';
 import { loadSession } from '../authClient.js';
 import { useDraggable } from '@dnd-kit/core';
-import { CSS } from '@dnd-kit/utilities';
 import { mg } from '../theme/tokens.js';
 import { btn, input } from '../theme/primitives.js';
 
@@ -60,12 +59,14 @@ const RELATION_BADGE: Partial<Record<social.SearchRelation, { label: string; col
 export const FriendsSidebar = ({
   inOverlay = false,
   onJoinActivity,
+  canJoinGame,
 }: {
   inOverlay?: boolean;
   /** Navigate into a friend's joinable activity. Only the hub can do this (it owns the game
    *  registry/orchestrator) — omitted when this widget renders inside an actual game via the SDK
    *  overlay, which hides the "Присоединиться" menu item entirely rather than show a dead action. */
   onJoinActivity?: ((f: social.Friend) => void) | undefined;
+  canJoinGame?: ((id: string) => boolean) | undefined;
 }): JSX.Element => {
   const me = useSocialStore((s) => s.me);
   const openMenu = useMenuStore((s) => s.openMenu);
@@ -136,7 +137,7 @@ export const FriendsSidebar = ({
         ? [{
             label: '🚀 Присоединиться к игре',
             action: () => onJoinActivity(f),
-            disabled: !f.activity?.joinable,
+            disabled: !f.activity?.joinable || !f.activity.room || canJoinGame?.(f.activity.game) === false,
           }]
         : []),
       { label: '🎤 Позвонить', action: () => ringUser(f.accountId, f.displayName, 'audio'), disabled: f.presence !== 'online' },
@@ -181,8 +182,10 @@ export const FriendsSidebar = ({
           placeholder="🔍 Ник или код друга"
           onChange={(e) => setCode(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') results[0] ? setViewingProfile(results[0]) : add();
-            else if (e.key === 'Escape') setCode('');
+            if (e.key === 'Enter') {
+              if (results[0]) setViewingProfile(results[0]);
+              else add();
+            } else if (e.key === 'Escape') setCode('');
           }}
           style={inputStyle}
           aria-label="Поиск друзей по нику или коду"

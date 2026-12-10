@@ -15,5 +15,6 @@ docker build --network=host --target exampleweb --build-arg VITE_BASE_PATH=/exam
 # admin is path-routed the same way (mygame-quiz.ru/admin/) — same VITE_BASE_PATH/Caddy pairing.
 docker build --network=host --target adminweb --build-arg VITE_BASE_PATH=/admin/ -t gamehub-admin:latest .
 # On-demand games (their own images):
+docker build --network=host --target islands -t gamehub-islands:latest .
 docker build --network=host -t svoyak:latest deploy/svoyak
-echo "Built gamehub-service / gamehub-web / gamehub-orchestrator / gamehub-examplegame / gamehub-admin / svoyak (latest)"
+echo "Built gamehub-service / gamehub-web / gamehub-orchestrator / gamehub-examplegame / gamehub-admin / gamehub-islands / svoyak (latest)"

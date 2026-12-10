@@ -25,7 +25,11 @@ export const createPool = (databaseUrl: string): Pool => new Pool({ connectionSt
  * display names for the friends list).
  */
 export const runMigrations = async (pool: Pool): Promise<void> => {
+  // PostgreSQL runs this single multi-statement query in one implicit transaction.
+  // Serialize startup across services, including the first CREATE TABLE on an empty database.
   await pool.query(`
+    SELECT pg_advisory_xact_lock(hashtext('mygame.platform-db.schema'));
+
     CREATE TABLE IF NOT EXISTS accounts (
       id            TEXT PRIMARY KEY,
       display_name  TEXT NOT NULL,
@@ -253,11 +257,9 @@ export class WriteQueue {
   constructor(private readonly logger: Logger) {}
 
   push(label: string, op: () => Promise<unknown>): void {
-    this.tail = this.tail.then(() =>
-      op().then(
-        () => undefined,
-        (err: unknown) => this.logger.error('db write failed', { label, err: String(err) }),
-      ),
+    this.tail = this.tail.then(op).then(
+      () => undefined,
+      (err: unknown) => this.logger.error('db write failed', { label, err: String(err) }),
     );
   }
 

@@ -1,0 +1,12 @@
+port: 7880
+rtc:
+  node_ip: 195.133.194.167
+  use_external_ip: false
+  tcp_port: 7883
+  udp_port: 7882
+turn:
+  enabled: true
+  domain: turn.mygame-quiz.ru
+  tls_port: 443
+  udp_port: 3478
+  external_tls: true

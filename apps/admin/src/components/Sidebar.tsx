@@ -1,5 +1,3 @@
-import { type ReactNode } from 'react';
-
 type Tab = 'dashboard' | 'games' | 'users' | 'suggestions' | 'settings';
 
 interface SidebarProps {

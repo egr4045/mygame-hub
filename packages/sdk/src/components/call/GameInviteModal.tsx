@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
-import { useCallStore } from '../../state/callStore.js';
+import { useEffect, useRef, useState } from 'react';
+import { effectiveGameStatus, gameCatalog, gameLaunchBase, parseGameStatusOverrides } from '@mygame/shared-types/game-catalog';
+import { useCallStore, type GameCallInvite } from '../../state/callStore.js';
 import { getHandoff } from '../../authClient.js';
+import { getPlatformSettings } from '../../communityClient.js';
+import { config, localGamePorts, localSvoyakProxy } from '../../config.js';
 import { wakeGame, waitGameReady } from '../../wakeGame.js';
 import { initials, avatarColor } from './callLayout.js';
 import { mg, mgZ } from '../../theme/tokens.js';
@@ -18,15 +21,25 @@ import { playSound } from '../../sound.js';
  * Приглашение прилетает по data-каналу LiveKit (`callStore.pendingInvite`), у канала нет истории —
  * поэтому Свояк перерассылает его опоздавшим (см. useCallInvite на стороне игры).
  */
-export const GameInviteModal = (): JSX.Element | null => {
+export const GameInviteModal = ({ onJoin, canJoinGame }: {
+  onJoin?: (invite: GameCallInvite) => boolean;
+  canJoinGame?: (id: string) => boolean;
+} = {}): JSX.Element | null => {
   const pendingInvite = useCallStore((s) => s.pendingInvite);
   const dismissInvite = useCallStore((s) => s.dismissInvite);
   const [going, setGoing] = useState(false);
+  const [error, setError] = useState('');
+  const request = useRef<AbortController>();
 
   // Звук: приглашение легко пропустить, если человек в другой вкладке
+  const inviteRoom = pendingInvite?.room;
+  const inviteGame = pendingInvite?.game;
   useEffect(() => {
-    if (pendingInvite) playSound('call');
-  }, [pendingInvite?.room, pendingInvite?.game]);
+    setError('');
+    setGoing(false);
+    if (inviteRoom !== undefined && inviteGame !== undefined) playSound('call');
+    return () => request.current?.abort();
+  }, [inviteRoom, inviteGame]);
 
   // Esc — «позже». Модалка блокирующая по вниманию, но не по действию.
   useEffect(() => {
@@ -39,25 +52,46 @@ export const GameInviteModal = (): JSX.Element | null => {
   }, [pendingInvite, dismissInvite]);
 
   if (!pendingInvite) return null;
+  const available = canJoinGame?.(pendingInvite.game) ?? gameCatalog.some(g =>
+    g.id === pendingInvite.game && g.status === 'playable' && (!g.developmentOnly || localGamePorts),
+  );
 
   const goToInvite = async () => {
+    if (onJoin) {
+      if (onJoin(pendingInvite)) dismissInvite();
+      else setError('Игра пока недоступна.');
+      return;
+    }
+    setError('');
     setGoing(true);
+    const controller = new AbortController();
+    request.current = controller;
     try {
-      // Игра могла быть погашена как простаивающая: без побудки переход по приглашению
-      // стабильно упирался в 502 шлюза.
-      await wakeGame(pendingInvite.game);
-      const url = new URL(pendingInvite.url, window.location.href);
-      await waitGameReady(url.toString());
-      const pt = await getHandoff();
-      if (pt) url.searchParams.set('pt', pt);
+      const game = gameCatalog.find(g => g.id === pendingInvite.game && (!g.developmentOnly || localGamePorts));
+      const settings = await getPlatformSettings();
+      const overrides = parseGameStatusOverrides(settings.game_status_overrides);
+      const base = game && gameLaunchBase(
+        { ...game, status: effectiveGameStatus(game, overrides[game.id]) },
+        new URL(config.hubUrl, window.location.href), localGamePorts, localSvoyakProxy,
+      );
+      if (!game || !base) throw new Error('Игра пока недоступна.');
+      const url = new URL(`${base}/`);
+      if (controller.signal.aborted) return;
+      await wakeGame(game.id, controller.signal);
+      if (!await waitGameReady(url.href, undefined, controller.signal)) throw new Error('Игра пока не отвечает. Попробуйте ещё раз.');
+      if (controller.signal.aborted) return;
+      const pt = await getHandoff(controller.signal);
+      if (!pt) throw new Error('Не удалось подтвердить вход в аккаунт. Попробуйте ещё раз.');
+      url.searchParams.set('pt', pt);
       url.searchParams.set('join', pendingInvite.room);
       // Ключ звонка едет с собой: resume() на origin игры переподключится в тот же LiveKit-рум,
       // и никто в звонке не переподключается заново.
       url.searchParams.set('call', `game:${pendingInvite.game}:${pendingInvite.room}`);
-      window.location.href = url.toString();
-    } catch {
-      setGoing(false);
-      dismissInvite();
+      if (!controller.signal.aborted) window.location.assign(url.href);
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Не удалось открыть игру.');
+    } finally {
+      if (!controller.signal.aborted) setGoing(false);
     }
   };
 
@@ -122,16 +156,17 @@ export const GameInviteModal = (): JSX.Element | null => {
           </div>
         </div>
 
+        {error && <div role="status" style={{ color: mg.textMuted }}>{error}</div>}
         <div style={{ display: 'flex', gap: 10, width: '100%', marginTop: 4 }}>
           <button onClick={dismissInvite} style={{ ...btn('neutral'), flex: 1, padding: '12px 16px' }}>
             Позже
           </button>
           <button
             onClick={() => void goToInvite()}
-            disabled={going}
-            style={{ ...btn('primary'), flex: 2, padding: '12px 16px', fontWeight: 800, opacity: going ? 0.6 : 1 }}
+            disabled={going || !available}
+            style={{ ...btn('primary'), flex: 2, padding: '12px 16px', fontWeight: 800, opacity: going || !available ? 0.6 : 1 }}
           >
-            {going ? 'Заходим…' : '🎮 Присоединиться'}
+            {!available ? 'Пока недоступна' : going ? 'Заходим…' : 'Присоединиться'}
           </button>
         </div>
       </div>

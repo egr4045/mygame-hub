@@ -1,21 +1,18 @@
-/**
- * Разбудить игру перед переходом на неё.
- *
- * Игры живут по требованию: оркестратор поднимает контейнер и гасит простаивающий. Если уйти
- * на игру, не разбудив её, шлюз отдаёт 502 — именно так вёл себя переход по приглашению в звонке.
- * Эндпоинт всегда на нашем же origin (шлюз проксирует `/orchestrator/*`), поэтому хватает
- * относительного пути и SDK не нужно знать адрес хаба.
- *
- * Обе функции «мягкие»: в дев-окружении оркестратора нет, и это не повод не пускать игрока.
- */
+import { config } from './config.js';
+
 const READY_TIMEOUT_MS = 20_000;
 const READY_POLL_MS = 400;
 
-export async function wakeGame(gameId: string): Promise<void> {
+const deadlineSignal = (ms: number, signal?: AbortSignal): AbortSignal => {
+  const timeout = AbortSignal.timeout(ms);
+  return signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout;
+};
+
+export async function wakeGame(gameId: string, signal?: AbortSignal): Promise<void> {
   try {
-    await fetch(`/orchestrator/games/${encodeURIComponent(gameId)}/enter`, {
+    await fetch(`${config.orchestratorUrl}/games/${encodeURIComponent(gameId)}/enter`, {
       method: 'POST',
-      signal: AbortSignal.timeout(25_000),
+      signal: deadlineSignal(25_000, signal),
     });
   } catch {
     // оркестратора нет или он не ответил — дальше решает проверка готовности
@@ -24,7 +21,7 @@ export async function wakeGame(gameId: string): Promise<void> {
 
 /** Ждёт, пока по адресу игры перестанут отдавать ошибку. Кросс-ориджин не проверяем:
  *  CORS всё равно скроет статус, там полагаемся на оркестратор. */
-export async function waitGameReady(url: string, timeoutMs = READY_TIMEOUT_MS): Promise<boolean> {
+export async function waitGameReady(url: string, timeoutMs = READY_TIMEOUT_MS, signal?: AbortSignal): Promise<boolean> {
   let target: URL;
   try { target = new URL(url, window.location.href); } catch { return true; }
   if (target.origin !== window.location.origin) return true;
@@ -32,11 +29,12 @@ export async function waitGameReady(url: string, timeoutMs = READY_TIMEOUT_MS): 
   const root = `${target.origin}${target.pathname}`;
   const deadline = Date.now() + timeoutMs;
   for (;;) {
+    if (signal?.aborted) return false;
     try {
-      const res = await fetch(root, { method: 'HEAD', cache: 'no-store' });
+      const res = await fetch(root, { method: 'HEAD', cache: 'no-store', signal: deadlineSignal(Math.max(1, deadline - Date.now()), signal) });
       if (res.ok) return true;
     } catch { /* сеть моргнула */ }
-    if (Date.now() >= deadline) return false;
+    if (signal?.aborted || Date.now() >= deadline) return false;
     await new Promise((r) => setTimeout(r, READY_POLL_MS));
   }
 }

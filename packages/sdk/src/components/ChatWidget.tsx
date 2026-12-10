@@ -209,6 +209,7 @@ export const ChatWidget = ({ hideLauncher = false }: { hideLauncher?: boolean } 
   const activeCall = useChatStore((s) => s.activeCall);
   const ring = useChatStore((s) => s.ring);
   const hangup = useChatStore((s) => s.hangup);
+  const declineCall = useChatStore((s) => s.declineCall);
   const allMissed = useMissedCallsStore((s) => s.missed);
 
   const me = useSocialStore((s) => s.me);
@@ -229,7 +230,7 @@ export const ChatWidget = ({ hideLauncher = false }: { hideLauncher?: boolean } 
   const [addMemberIds, setAddMemberIds] = useState<string[]>([]);
   const [isViewingMembers, setIsViewingMembers] = useState(false);
 
-  const [size, setSize] = useState(() => loadStoredSize('chat', 'chat_size', { w: 600, h: 450 }, MIN_SIZE));
+  const [size, setSize] = useState(() => loadStoredSize('chat', 'chat_size', { w: 520, h: 380 }, MIN_SIZE));
   const sizeRef = useRef(size);
   sizeRef.current = size;
 
@@ -369,6 +370,8 @@ export const ChatWidget = ({ hideLauncher = false }: { hideLauncher?: boolean } 
   }
 
   const callForThisChat = activeSession && activeCall?.conversationId === activeSession.id ? activeCall : null;
+  const phoneAction = callForThisChat?.status === 'ringing-in'
+    ? 'Отклонить звонок' : callForThisChat ? 'Завершить звонок' : 'Аудиозвонок';
 
   const handleSend = () => {
     if (!activeChatId) return;
@@ -559,7 +562,7 @@ export const ChatWidget = ({ hideLauncher = false }: { hideLauncher?: boolean } 
       )}
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
       {/* Mobile stacks list↔chat: the sidebar is full-width when no chat is open and hidden once one is. */}
-      <div style={{ width: isMobile ? '100%' : 220, flexShrink: 0, background: mg.surfaceDeep, borderRight: isMobile ? 'none' : `1px solid ${mg.border}`, display: isMobile && activeChatId ? 'none' : 'flex', flexDirection: 'column' }}>
+      <div style={{ width: isMobile ? '100%' : '34%', flexShrink: 0, background: mg.surfaceDeep, borderRight: isMobile ? 'none' : `1px solid ${mg.border}`, display: isMobile && activeChatId ? 'none' : 'flex', flexDirection: 'column' }}>
         <div
           onPointerDown={dragHandle.onPointerDown}
           title="Перетащите за эту полосу, чтобы переместить окно"
@@ -850,21 +853,25 @@ export const ChatWidget = ({ hideLauncher = false }: { hideLauncher?: boolean } 
                   </>
                 )}
                 <button
-                  onClick={() => (callForThisChat ? hangup() : ring(activeSession.id, 'audio'))}
-                  style={{ background: callForThisChat?.type === 'audio' ? mg.positive : mg.surfaceRaised, border: 'none', width: 36, height: 36, borderRadius: '50%', color: '#fff', cursor: 'pointer' }}
-                  title={callForThisChat ? 'Завершить звонок' : 'Аудиозвонок'}
-                  aria-label={callForThisChat ? 'Завершить звонок' : 'Аудиозвонок'}
+                  onClick={() => {
+                    if (callForThisChat?.status === 'ringing-in') declineCall(activeSession.id);
+                    else if (callForThisChat) hangup();
+                    else ring(activeSession.id, 'audio');
+                  }}
+                  style={{ background: callForThisChat ? mg.danger : mg.surfaceRaised, border: 'none', width: 36, height: 36, borderRadius: '50%', color: '#fff', cursor: 'pointer' }}
+                  title={phoneAction}
+                  aria-label={phoneAction}
                 >
                   📞
                 </button>
-                <button
-                  onClick={() => (callForThisChat ? hangup() : ring(activeSession.id, 'video'))}
-                  style={{ background: callForThisChat?.type === 'video' ? mg.positive : mg.surfaceRaised, border: 'none', width: 36, height: 36, borderRadius: '50%', color: '#fff', cursor: 'pointer' }}
-                  title={callForThisChat ? 'Завершить звонок' : 'Видеозвонок'}
-                  aria-label={callForThisChat ? 'Завершить звонок' : 'Видеозвонок'}
+                {!callForThisChat && <button
+                  onClick={() => ring(activeSession.id, 'video')}
+                  style={{ background: mg.surfaceRaised, border: 'none', width: 36, height: 36, borderRadius: '50%', color: '#fff', cursor: 'pointer' }}
+                  title="Видеозвонок"
+                  aria-label="Видеозвонок"
                 >
                   📹
-                </button>
+                </button>}
               </div>
             </div>
 

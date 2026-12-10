@@ -1,7 +1,7 @@
 /**
  * The framework-agnostic mygame client — the imperative API a game embeds via `mygame.init()`.
  * No React: games (React, Vue, vanilla) call these methods and listen to events; the SDK renders the
- * overlay itself (Phase 2 step 2). The hub uses the React hooks instead (same underlying stores).
+ * overlay itself. The hub uses the React hooks instead (same underlying stores).
  */
 import type {
   social,
@@ -54,7 +54,7 @@ import { useMenuStore, type MenuItem } from './state/menuStore.js';
 import { useToastStore, type ToastData } from './state/toastStore.js';
 import { useNotificationPrefsStore } from './state/notificationPrefsStore.js';
 import { Emitter } from './emitter.js';
-import { mountOverlay } from './overlay/mount.js';
+import { mountOverlay, unmountOverlay } from './overlay/mount.js';
 
 /** Re-exported for convenience — `social.Activity` and protocol's flat `TitleAchievementRef` are
  *  otherwise only reachable by importing `@mygame/protocol` directly. */
@@ -69,6 +69,9 @@ export interface MygameAccount {
 /** The snapshot `mygame.call.getState()` hands to non-React hosts (Vue/vanilla games polling or
  *  subscribing via `mygame.call.subscribe`). */
 export interface MygameCallState {
+  /** Browser label of the input currently sending voice, or null while muted. */
+  microphoneLabel: string | null;
+  inputs: ReturnType<typeof useCallStore.getState>['inputs'];
   status: CallMediaStatus;
   kind: CallKind | null;
   callKey: string | null;
@@ -92,41 +95,74 @@ interface MygameEvents {
 
 class MygameClient {
   gameId: string | null = null;
-  private started = false;
+  private activeAccountId: string | null = null;
   private readonly emitter = new Emitter<MygameEvents>();
 
-  /** Bootstrap the SDK inside a game (or the hub): point at the hub and open the social link. */
-  init(gameId: string, opts: MygameInitOptions = {}): void {
-    this.gameId = gameId;
-    configure(opts);
-    if (!this.started) {
-      this.started = true;
-      mountOverlay();
+  /** Set service endpoints before a login or handoff on a different origin. */
+  readonly configure = configure;
+
+  private readonly revive = (): void => {
+    if (!loadSession() || document.visibilityState !== 'visible') return;
+    void this.social.connect();
+    void useChatStore.getState().connect();
+    void useCallStore.getState().resume();
+  };
+
+  private disconnectAccount(): void {
+    stopPlaytimeHeartbeat();
+    useSocialStore.getState().disconnect();
+    useChatStore.getState().disconnect();
+    this.activeAccountId = null;
+  }
+
+  private startAccount(session: Session, gameChanged = false): void {
+    const accountChanged = this.activeAccountId !== session.accountId;
+    if (accountChanged && this.activeAccountId !== null) this.disconnectAccount();
+    this.activeAccountId = session.accountId;
+    if (accountChanged) {
       void this.social.connect();
       void useChatStore.getState().connect();
-      // Portable calls: re-join the call this browser was in before navigating here (`?call=` param
-      // or localStorage). No-op without a session — `auth.adoptSession` retries it after the host
-      // page's own auth bridge completes.
       void useCallStore.getState().resume();
-      // Revive sockets when the tab returns to the foreground or the network comes back: a slept
-      // phone kills the websockets and socket.io's own reconnect reuses the stale (15-min) token, so
-      // connect() (fresh token + fresh socket) is what actually recovers — no reload needed.
-      if (typeof document !== 'undefined') {
-        const revive = (): void => {
-          if (document.visibilityState !== 'visible') return;
-          if (useSocialStore.getState().status !== 'connected') void useSocialStore.getState().connect();
-          if (useChatStore.getState().status !== 'connected') void useChatStore.getState().connect();
-          void useCallStore.getState().resume();
-        };
-        document.addEventListener('visibilitychange', revive);
-        window.addEventListener('online', revive);
-        window.addEventListener('pageshow', revive);
-      }
-      // Playtime: stamp this launch and start the in-game heartbeat (server derives + clamps duration).
-      void recordGameEnter(gameId);
-      startPlaytimeHeartbeat(gameId);
     }
+    if (this.gameId && (accountChanged || gameChanged)) {
+      stopPlaytimeHeartbeat();
+      void recordGameEnter(this.gameId);
+      startPlaytimeHeartbeat(this.gameId);
+    }
+  }
+
+  private afterLogin = <T extends Session | null>(session: T): T => {
+    if (session && this.gameId) this.startAccount(session);
+    return session;
+  };
+
+  init(gameId: string, opts: MygameInitOptions = {}): void {
+    configure(opts);
+    const gameChanged = this.gameId !== gameId;
+    if (!this.gameId) {
+      mountOverlay();
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', this.revive);
+        window.addEventListener('online', this.revive);
+        window.addEventListener('pageshow', this.revive);
+      }
+    }
+    this.gameId = gameId;
+    const session = loadSession();
+    if (session) this.startAccount(session, gameChanged);
     this.emitter.emit('ready', { gameId });
+  }
+
+  /** Release game resources when an SPA removes the game from the page. */
+  destroy(): void {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.revive);
+      window.removeEventListener('online', this.revive);
+      window.removeEventListener('pageshow', this.revive);
+    }
+    this.disconnectAccount();
+    unmountOverlay();
+    this.gameId = null;
   }
 
   readonly auth = {
@@ -135,18 +171,16 @@ class MygameClient {
       return s ? { accountId: s.accountId, displayName: s.displayName } : null;
     },
     getToken: (): string | null => loadSession()?.accessToken ?? null,
-    login: (displayName: string, password: string): Promise<Session> => authLogin(displayName, password),
-    register: (displayName: string, password: string): Promise<Session> => authRegister(displayName, password),
+    login: (displayName: string, password: string): Promise<Session> => authLogin(displayName, password).then(this.afterLogin),
+    register: (displayName: string, password: string): Promise<Session> => authRegister(displayName, password).then(this.afterLogin),
     logout: (): void => {
       clearSession();
-      stopPlaytimeHeartbeat();
-      useSocialStore.getState().disconnect();
-      useChatStore.getState().disconnect();
+      this.disconnectAccount();
     },
     getHandoff: (): Promise<string | null> => getHandoff(),
     /** Redeem a hub `?pt=` handoff token for a session on this origin — no password needed. Null on
      *  failure (expired/invalid token). This is how a game embedding the SDK completes hub SSO. */
-    loginWithToken: (handoffToken: string): Promise<Session | null> => exchangeHandoff(handoffToken),
+    loginWithToken: (handoffToken: string): Promise<Session | null> => exchangeHandoff(handoffToken).then(this.afterLogin),
     /**
      * Adopt a platform session obtained outside the SDK — for games whose *server* redeems the
      * handoff token (their own `/auth/platform-bridge` → the platform's one-shot `/auth/exchange`)
@@ -155,9 +189,7 @@ class MygameClient {
      */
     adoptSession: (session: Session): void => {
       saveSession(session);
-      void this.social.connect();
-      void useChatStore.getState().connect();
-      void useCallStore.getState().resume();
+      this.startAccount(session);
     },
   };
 
@@ -170,6 +202,10 @@ class MygameClient {
     /** Friend by short code (or raw accountId); resolves with the server ack ({ ok } / { error }). */
     addByCode: (code: string): Promise<social.RequestAck> => useSocialStore.getState().addByCode(code),
     setActivity: (activity: social.Activity): void => useSocialStore.getState().setActivity(activity),
+    createInvite: (target: social.InviteTarget): Promise<string | null> =>
+      useSocialStore.getState().createInvite(target),
+    inviteFriend: (accountId: string, target: social.InviteTarget): void =>
+      useSocialStore.getState().inviteFriend(accountId, target),
     /** Subscribe to social-store changes; returns an unsubscribe. */
     subscribe: (cb: () => void): (() => void) => useSocialStore.subscribe(cb),
   };
@@ -248,6 +284,8 @@ class MygameClient {
     getState: (): MygameCallState => {
       const s = useCallStore.getState();
       return {
+        microphoneLabel: s.microphoneLabel,
+        inputs: s.inputs,
         status: s.status,
         kind: s.kind,
         callKey: s.callKey,

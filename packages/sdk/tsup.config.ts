@@ -6,9 +6,10 @@ export default defineConfig([
   {
     entry: { index: 'src/index.ts' },
     format: ['esm', 'cjs'],
-    dts: true,
+    platform: 'neutral',
+    dts: { resolve: ['@mygame/protocol'] },
+    noExternal: ['@mygame/protocol', '@mygame/shared-types', 'react-markdown'],
     sourcemap: true,
-    clean: true,
     treeshake: true,
     external: ['react', 'react-dom', 'react-dom/client'],
   },

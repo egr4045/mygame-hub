@@ -6,7 +6,7 @@
  * doubles as the friend code: you add someone by their code.
  */
 import { createServer, type Server as HttpServer } from 'node:http';
-import { Server as IOServer, type Socket } from 'socket.io';
+import { Server as IOServer } from 'socket.io';
 import { ContractError, social, type Invite } from '@mygame/protocol';
 import type { AuthCore } from '@mygame/auth-core';
 import type { Logger } from '@mygame/shared-types';

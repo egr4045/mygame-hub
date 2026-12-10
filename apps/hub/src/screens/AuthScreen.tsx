@@ -1,15 +1,6 @@
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { config } from '@mygame/sdk';
 import { usePlatformStore } from '../platform/platformStore.js';
-
-const shell: CSSProperties = {
-  position: 'absolute',
-  inset: 0,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  background: 'linear-gradient(135deg, var(--c-panel-deep) 0%, var(--c-panel-solid) 100%)',
-  pointerEvents: 'auto',
-};
 
 const inputStyle: CSSProperties = {
   width: '100%',
@@ -23,7 +14,7 @@ const primaryBtn: CSSProperties = {
   padding: '14px 18px',
   borderRadius: 'var(--r-md)',
   background: 'var(--c-accent)',
-  color: '#fff',
+  color: 'var(--c-text-inverse)',
   fontWeight: 800,
   fontSize: '14px',
   border: 'none',
@@ -66,6 +57,15 @@ export const AuthScreen = (): JSX.Element => {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [telegramAvailable, setTelegramAvailable] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(config.authUrl + '/auth/methods', { signal: controller.signal })
+      .then(async (response) => response.ok && (await response.json()).telegram === true)
+      .then(setTelegramAvailable)
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
   const [showTg, setShowTg] = useState(false);
   const [tgCode, setTgCode] = useState('');
 
@@ -74,6 +74,7 @@ export const AuthScreen = (): JSX.Element => {
 
   const switchMode = (next: AuthMode): void => {
     setMode(next);
+    usePlatformStore.setState({ error: null });
     setValidationError(null);
   };
 
@@ -103,34 +104,23 @@ export const AuthScreen = (): JSX.Element => {
   };
 
   return (
-    <div style={shell}>
-      <div
-        className="hub-panel mygame-fade-in"
-        style={{
-          width: 440,
-          padding: '40px',
-          background: 'var(--c-panel-solid)',
-          boxShadow: '0 24px 48px var(--c-overlay)',
-          border: '1px solid var(--c-panel-border)',
-          borderRadius: 8
-        }}
-      >
-        <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <h1 style={{ fontSize: '32px', fontWeight: 900, letterSpacing: 2, margin: 0, color: 'var(--c-text-primary)' }}>
-            GAMEHUB
-          </h1>
-          <p style={{ color: 'var(--c-text-muted)', marginTop: 8, fontSize: '14px' }}>
-            {mode === 'login' ? 'Войдите в свой аккаунт' : 'Создайте новый аккаунт'}
-          </p>
-        </div>
-
+    <main className="hub-auth">
+      <div className="hub-auth-poster">
+        <span className="hub-wordmark">GAMEHUB</span>
+        <div className="hub-auth-caption"><span className="hub-genre">Викторина</span><strong>Своя игра</strong></div>
+      </div>
+      <section className="hub-auth-form mygame-fade-in">
+        <span className="hub-wordmark hub-auth-mobile-brand">GAMEHUB</span>
+        <h1>{mode === 'login' ? 'Вход в аккаунт' : 'Новый аккаунт'}</h1>
         <div style={{ display: 'flex', marginBottom: 24, borderBottom: '1px solid var(--c-panel-border)' }}>
-          <div style={modeTab(mode === 'login')} onClick={() => switchMode('login')}>Вход</div>
-          <div style={modeTab(mode === 'register')} onClick={() => switchMode('register')}>Регистрация</div>
+          <button type="button" aria-pressed={mode === 'login'} style={modeTab(mode === 'login')} onClick={() => switchMode('login')}>Вход</button>
+          <button type="button" aria-pressed={mode === 'register'} style={modeTab(mode === 'register')} onClick={() => switchMode('register')}>Регистрация</button>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <form onSubmit={(event) => { event.preventDefault(); submit(); }} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label htmlFor="account-name">Имя аккаунта</label>
           <input
+            id="account-name" name="username" autoComplete="username"
             autoFocus
             value={name}
             placeholder="Имя аккаунта"
@@ -138,19 +128,19 @@ export const AuthScreen = (): JSX.Element => {
             className="hub-input"
             style={inputStyle}
           />
-          <input
+          <label htmlFor="account-password">Пароль</label>
+          <input id="account-password" name="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
             type="password"
             value={password}
             placeholder="Пароль"
             onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && submit()}
             className="hub-input"
             style={inputStyle}
           />
 
           <button
             disabled={!canSubmit}
-            onClick={submit}
+            type="submit"
             style={{ ...primaryBtn, marginTop: 8, opacity: canSubmit || busy ? 1 : 0.5 }}
             onMouseDown={(e) => e.currentTarget.style.transform = 'scale(0.98)'}
             onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}
@@ -158,16 +148,16 @@ export const AuthScreen = (): JSX.Element => {
           >
             {busy ? (mode === 'login' ? 'Заходим...' : 'Создаём аккаунт...') : (mode === 'login' ? 'Войти' : 'Зарегистрироваться')}
           </button>
-        </div>
+        </form>
 
         {(validationError ?? error) && (
-          <div style={inlineError}>
+          <div role="alert" style={inlineError}>
             ⚠ {validationError ?? error}
           </div>
         )}
 
         {/* Login via a one-time code from the Telegram bot (/login) */}
-        <div style={{ marginTop: 24, textAlign: 'center' }}>
+        {telegramAvailable && <div style={{ marginTop: 24, textAlign: 'center' }}>
           {!showTg ? (
             <button
               onClick={() => setShowTg(true)}
@@ -197,8 +187,8 @@ export const AuthScreen = (): JSX.Element => {
               </button>
             </div>
           )}
-        </div>
-      </div>
-    </div>
+        </div>}
+      </section>
+    </main>
   );
 };

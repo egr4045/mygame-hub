@@ -286,7 +286,12 @@ export const callRingEvent = z.object({
   fromName: z.string(),
   callType,
 });
-export const callParticipantEvent = z.object({ conversationId: z.string(), accountId: z.string() });
+export const callParticipantEvent = z.object({
+  conversationId: z.string(),
+  accountId: z.string(),
+  /** Included on a decline so the caller can keep ringing the rest of a group. */
+  remainingRinging: z.number().int().nonnegative().optional(),
+});
 /** The live roster of a conversation's call (Discord-style presence). `participantIds` empty means
  *  no active call. Pushed to every conversation member, whether or not they're in the call. */
 export const callStateEvent = z.object({

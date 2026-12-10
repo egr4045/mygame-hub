@@ -1,9 +1,7 @@
 # Architecture
 
 How the platform is put together: the services, the SDK, the hub, the contract between them, and the
-main data flows. For *what works vs. what's mocked* see `STATUS.md`. Rewritten 2026-07-16 — the
-previous version predated several shipped systems (achievement catalogs, suggestions, calls, the
-mobile hub, Telegram ops) and still described a "find groups/lobbies" feature that's since been removed.
+main data flows.
 
 ## Big picture
 
@@ -45,7 +43,7 @@ when `DATABASE_URL` is set, else fall back to in-memory. `orchestrator` is the e
 Docker, not a datastore.
 
 **JWT issuer is `gamehub`** (`JWT_ISSUER` env, same default across every service — was `civa` until
-2026-07-16; see `STATUS.md`'s recent-history note). All five services must run the same issuer value
+2026-07-16). All five services must run the same issuer value
 or cross-service token verification breaks, not just client sessions — a deploy that touches
 `JWT_ISSUER` redeploys every service together.
 
@@ -145,7 +143,6 @@ Socket.io server layering live presence over a durable friendship graph.
 - **~~Find groups / lobbies~~ — removed.** `social.getLobbies` used to derive joinable rooms live from
   presence (`activity.joinable`). Removed by request: it could show a "joinable" game even while that
   game was itself unreachable (maintenance), and games are expected to build their own matchmaking.
-  Nothing in the platform replaces it — see `STATUS.md`.
 
 ### chat (`services/chat`) — port 8084
 
@@ -249,7 +246,7 @@ as a peer dependency, self-mounting Shadow-DOM overlay.
     `loginWithToken` (redeem — the SSO half a game embedding the SDK calls), `adoptSession` (for a game
     whose own *server* redeemed the handoff and hands the browser a ready-made session — no second
     exchange; used by Svoyak's `/auth/platform-bridge` pattern).
-  - `social` — `getMe`, `getFriends`, `addByCode`, `setActivity`, `subscribe`.
+  - `social` — `getMe`, `getFriends`, `addByCode`, `setActivity`, `createInvite`, `inviteFriend`, `subscribe`.
   - `chat` — `open`, `openWithUser`, `createGroup`, `addMembers`, `removeMember`, `leaveGroup`, `send`,
     `getThreads`, `getUnreadCount`, `subscribe`. A game can rely on the SDK-shipped `ChatWidget` or
     build its own UI on this data.
@@ -280,7 +277,7 @@ as a peer dependency, self-mounting Shadow-DOM overlay.
   `init()`) mint a fresh token via `connect()` and resume any call — no manual reload needed.
 - **`config.ts`** — runtime endpoints. Dev → `localhost:8081/8083/8084/8085`; prod → same origin.
 - **`authClient.ts`** — session persistence in `localStorage` under the key `gamehub.session` (was
-  `civa.session` — see `STATUS.md`'s recent-history note), plus the handoff mint/redeem pair and every
+  `civa.session`), plus the handoff mint/redeem pair and every
   achievement/profile/catalog HTTP helper. `freshAccessToken` (re-mints from the stored session) is
   exported for sibling clients (`statsClient.ts`, `communityClient.ts`, `apps/admin`'s `adminClient.ts`).
 - **`sound.ts`** — WebAudio-synthesized notification sounds (message/call/achievement), each
@@ -347,7 +344,7 @@ desktop, no logic duplicated) rather than squeezing the desktop layout.
 - **`platform/platformStore.ts`** — the account session (read synchronously from `localStorage` at
   store-creation time, so the very first render already knows you're logged in — no `AuthScreen` flash
   on the full-page reload that follows returning from a game) + selected game.
-- **`platform/games.ts`** — the front-end game registry; `path` (same-origin, HTTPS, preferred) or
+- **`platform/games.ts`** — routes entries from the shared `packages/shared-types/src/gameCatalog.ts` catalog; `path` (same-origin, HTTPS, preferred) or
   `externalPort` (its own port — the dev fallback, and the *only* option for a game that hasn't moved to
   path-based routing, like CIVA today) marks how to reach a game. `applyGameStatusOverrides()` mutates
   the registry in place from the admin-controlled `platform_settings` value.
@@ -387,7 +384,7 @@ unified here because every one of those routes shares the same `isAdmin` gate.
 - **`shared-types`** — infrastructure ports (`Clock`, `Logger`, `EventBus`) used everywhere. Used to
   also carry CIVA's own 4X-game domain vocabulary (resources/biomes/buildings/units/tech/diplomacy) from
   when this repo was still a fork of CIVA's own, before the platform/game split — removed 2026-07-16
-  after confirming zero platform usages (see `STATUS.md`'s recent-history note).
+  after confirming zero platform usages.
 - **`telegram`** — minimal Bot API client (long-poll `getUpdates`, `sendMessage`). Imported by `auth`
   (the sole poller) and `community`/`chat` (send-only).
 - **`ui-kit`** — design tokens (`--c-*` CSS variables via `injectTheme()`).
@@ -458,11 +455,10 @@ warning; `standalone.ts` is always in-memory. The `accounts` table is shared: `a
 for profile fields; `social`/`chat` only refresh `display_name`/mirror avatar+title. `game_stats` and
 `achievement_definitions` are auth-only; `changelog`/`discussion_*`/`suggestions`/`platform_settings`
 are community-only. Postgres user/db/password are `civa`/`civa`/`civa` — an internal credential name
-predating the platform/game split, left unchanged (see `STATUS.md`; unlike the JWT issuer/session key,
+predating the platform/game split, left unchanged (unlike the JWT issuer/session key,
 renaming a live database credential needs an actual migration, not a drive-by edit).
 
 > **Open gap: the `password_hash` migration has no recovery path for pre-existing accounts.** Login
 > moved from passwordless to password-based after `accounts` already had real rows; the migration
 > backfills `password_hash` to `''` then makes it `NOT NULL`, and an empty hash can never verify — so
 > any account from before this migration is permanently locked out, with no reclaim path implemented.
-> See `STATUS.md`'s Known Gaps.

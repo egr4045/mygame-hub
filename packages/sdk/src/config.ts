@@ -15,6 +15,7 @@ const sameOrigin = typeof window !== 'undefined' ? window.location.origin : '';
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
 export interface PlatformConfig {
+  hubUrl: string;
   authUrl: string;
   socialUrl: string;
   chatUrl: string;
@@ -23,12 +24,16 @@ export interface PlatformConfig {
 }
 
 export const config: PlatformConfig = {
+  hubUrl: env.VITE_HUB_URL ?? (env.DEV && typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.hostname}:5180` : sameOrigin),
   authUrl: env.VITE_AUTH_URL ?? (env.DEV ? 'http://localhost:8081' : sameOrigin),
   socialUrl: env.VITE_SOCIAL_URL ?? (env.DEV ? 'http://localhost:8083' : sameOrigin),
   chatUrl: env.VITE_CHAT_URL ?? (env.DEV ? 'http://localhost:8084' : sameOrigin),
   communityUrl: env.VITE_COMMUNITY_URL ?? (env.DEV ? 'http://localhost:8085' : sameOrigin),
-  orchestratorUrl: env.VITE_ORCHESTRATOR_URL ?? (env.DEV ? 'http://localhost:8090' : sameOrigin),
+  orchestratorUrl: env.VITE_ORCHESTRATOR_URL ?? (env.DEV ? 'http://localhost:8090' : `${sameOrigin}/orchestrator`),
 };
+
+export const localGamePorts = Boolean(env.DEV && !env.VITE_HUB_URL);
+export const localSvoyakProxy = Boolean(env.VITE_SVOYAK_PORT);
 
 export interface ConfigureOptions {
   /** Base URL of the hub; sets auth, social, chat, community and orchestrator unless overridden below. */
@@ -42,18 +47,11 @@ export interface ConfigureOptions {
 
 /** Point the SDK at a hub. Called by `mygame.init`; safe to call again to re-point. */
 export const configure = (opts: ConfigureOptions): void => {
-  if (opts.hubUrl !== undefined) {
-    config.authUrl = opts.hubUrl;
-    config.socialUrl = opts.hubUrl;
-    config.chatUrl = opts.hubUrl;
-    config.communityUrl = opts.hubUrl;
-    config.orchestratorUrl = opts.hubUrl;
+  const hub = opts.hubUrl?.replace(/\/+$/, '');
+  for (const key of Object.keys(config) as (keyof PlatformConfig)[]) {
+    const url = opts[key] ?? (key === 'orchestratorUrl' && hub !== undefined ? `${hub}/orchestrator` : hub);
+    if (url !== undefined) config[key] = url.replace(/\/+$/, '');
   }
-  if (opts.authUrl !== undefined) config.authUrl = opts.authUrl;
-  if (opts.socialUrl !== undefined) config.socialUrl = opts.socialUrl;
-  if (opts.chatUrl !== undefined) config.chatUrl = opts.chatUrl;
-  if (opts.communityUrl !== undefined) config.communityUrl = opts.communityUrl;
-  if (opts.orchestratorUrl !== undefined) config.orchestratorUrl = opts.orchestratorUrl;
 };
 
 /** @deprecated read `config.authUrl` — kept for same-origin hub call sites that snapshot at import. */

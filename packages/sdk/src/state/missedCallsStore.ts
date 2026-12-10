@@ -8,7 +8,7 @@
  * 🔔 bell entries. `markSeen(conversationId)` fires when that chat is opened.
  */
 import { create } from 'zustand';
-import { loadJson, saveJson } from '../utils/storage.js';
+import { accountHistory } from '../utils/accountHistory.js';
 
 export interface MissedCall {
   conversationId: string;
@@ -33,15 +33,15 @@ interface MissedCallsState {
 const KEY = 'mygame.missedCalls';
 const CAP = 50;
 
+const history = accountHistory<MissedCall>(KEY, (m) => m && typeof m.conversationId === 'string' && Number.isFinite(m.at));
+
 export const useMissedCallsStore = create<MissedCallsState>((set) => ({
-  missed: loadJson<MissedCall[]>(KEY, []).filter(
-    (m) => m && typeof m.conversationId === 'string' && Number.isFinite(m.at),
-  ),
+  missed: history.read(),
 
   addMissed: (entry) =>
     set((s) => {
       const missed = [...s.missed, { ...entry, at: entry.at ?? Date.now(), seen: false }].slice(-CAP);
-      saveJson(KEY, missed);
+      history.write(missed);
       return { missed };
     }),
 
@@ -49,16 +49,18 @@ export const useMissedCallsStore = create<MissedCallsState>((set) => ({
     set((s) => {
       if (!s.missed.some((m) => m.conversationId === conversationId && !m.seen)) return s;
       const missed = s.missed.map((m) => (m.conversationId === conversationId ? { ...m, seen: true } : m));
-      saveJson(KEY, missed);
+      history.write(missed);
       return { missed };
     }),
 
   clearAll: () =>
     set(() => {
-      saveJson(KEY, []);
+      history.write([]);
       return { missed: [] };
     }),
 }));
+
+history.subscribe((missed) => useMissedCallsStore.setState({ missed }));
 
 /** Unseen-miss count — drives the 🔔 bell badge and per-conversation markers. */
 export const selectUnseenMissed = (s: MissedCallsState): number => s.missed.filter((m) => !m.seen).length;

@@ -6,12 +6,12 @@
 import { createAuthCore } from '@mygame/auth-core';
 import { createPool, runMigrations } from '@mygame/platform-db';
 import { loadConfig } from './config.js';
-import { createConsoleLogger } from './logger.js';
+import { createConsoleLogger } from '@mygame/shared-types';
 import { createSocialServer } from './server.js';
 import { createMemorySocialStore, type SocialStore } from './store.js';
 import { createMemoryInviteStore, type InviteStore } from './invites.js';
-import { createPgSocialStore } from './pgStore.js';
-import { createPgInviteStore } from './pgInvites.js';
+import { createPgSocialStore, type PgSocialStore } from './pgStore.js';
+import { createPgInviteStore, type PgInviteStore } from './pgInvites.js';
 import { createPgNotificationReadStore } from './pgReads.js';
 import type { NotificationReadStore } from './server.js';
 
@@ -45,7 +45,7 @@ const { store, invites, notificationReads } = await (async (): Promise<{
   return { store: pgStore, invites: pgInvites, notificationReads: createPgNotificationReadStore(pool, logger) };
 })();
 
-const maybePg = store as Partial<import('./pgStore.js').PgSocialStore>;
+const maybePg = store as Partial<PgSocialStore>;
 
 const { httpServer } = createSocialServer({
   auth,
@@ -69,7 +69,7 @@ const shutdown = (signal: string): void => {
     try {
       httpServer.close();
       await maybePg.drain?.();
-      await (invites as Partial<import('./pgInvites.js').PgInviteStore>).drain?.();
+      await (invites as Partial<PgInviteStore>).drain?.();
     } finally {
       process.exit(0);
     }

@@ -178,6 +178,16 @@ export const stopAllCallSounds = (): void => {
   stopLoopTimersOnly();
 };
 
+const unlock = (): void => {
+  try {
+    const ac = getCtx();
+    if (ac && ac.state === 'suspended') void ac.resume();
+  } catch {
+    /* ignore */
+  }
+  if (wantLoop) startLoop(wantLoop);
+};
+
 let unlockInstalled = false;
 /**
  * Autoplay policies keep the AudioContext `suspended` until a user gesture. Install once per page:
@@ -187,15 +197,13 @@ let unlockInstalled = false;
 export const installGestureUnlock = (): void => {
   if (unlockInstalled || typeof window === 'undefined') return;
   unlockInstalled = true;
-  const unlock = (): void => {
-    try {
-      const ac = getCtx();
-      if (ac && ac.state === 'suspended') void ac.resume();
-    } catch {
-      /* ignore */
-    }
-    if (wantLoop) startLoop(wantLoop);
-  };
   window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
   window.addEventListener('keydown', unlock, { capture: true, passive: true });
+};
+
+export const removeGestureUnlock = (): void => {
+  if (!unlockInstalled || typeof window === 'undefined') return;
+  window.removeEventListener('pointerdown', unlock, true);
+  window.removeEventListener('keydown', unlock, true);
+  unlockInstalled = false;
 };

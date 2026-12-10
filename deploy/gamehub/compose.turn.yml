@@ -1,0 +1,19 @@
+# Optional production overlay. TLS terminates inside LiveKit on the IP reserved for TURN.
+# Use with docker-compose.yml after the DNS record and certificate are ready.
+services:
+  livekit:
+    environment:
+      LIVEKIT_TURN_ENABLED: "true"
+      LIVEKIT_TURN_DOMAIN: "${TURN_DOMAIN:?set the TURN hostname}"
+      LIVEKIT_TURN_TLS_PORT: "443"
+      LIVEKIT_TURN_CERT_FILE: /run/gamehub-turn/fullchain.pem
+      LIVEKIT_TURN_KEY_FILE: /run/gamehub-turn/privkey.pem
+    volumes:
+      - type: bind
+        source: "${TURN_CERT_DIR:?set the directory containing fullchain.pem and privkey.pem}"
+        target: /run/gamehub-turn
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${TURN_BIND_IP:?set the local IPv4 reserved for TURN}:443:443/tcp"

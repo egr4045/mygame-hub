@@ -9,31 +9,33 @@
   "unpkg": "./dist/mygame-sdk.global.js",
   "jsdelivr": "./dist/mygame-sdk.global.js",
   "files": [
-    "dist",
-    "src"
+    "dist"
   ],
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
   "scripts": {
-    "build": "tsup",
+    "build": "rimraf dist && tsup",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "clean": "rimraf .turbo *.tsbuildinfo dist"
+    "clean": "rimraf .turbo *.tsbuildinfo dist",
+    "test": "vitest run"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
-    "@dnd-kit/sortable": "^10.0.0",
-    "@dnd-kit/utilities": "^3.2.2",
     "@livekit/components-react": "^2.9.23",
-    "@mygame/protocol": "workspace:*",
     "livekit-client": "^2.20.1",
-    "react-markdown": "^10.1.0",
     "socket.io-client": "^4.8.1",
+    "zod": "^3.24.1",
     "zustand": "^5.0.2"
   },
   "peerDependencies": {
@@ -41,12 +43,16 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@mygame/protocol": "workspace:*",
+    "@mygame/shared-types": "workspace:*",
     "@mygame/ui-kit": "workspace:*",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
     "tsup": "^8.3.5",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
   }
 }

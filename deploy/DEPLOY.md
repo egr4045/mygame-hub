@@ -1,4 +1,42 @@
-# Deploying GAMEHUB next to the existing Leaders (one server)
+# Развёртывание GAMEHUB
+
+## Действующая установка GAMEHUB с 10 декабря 2026 года
+
+Платформа доступна по HTTPS на `mygame-quiz.ru`. Вход по SSH идёт на основной адрес машины
+`177.177.219.163`. У GAMEHUB свой IPv4 `195.133.194.167` на той же машине. Записи домена,
+`www` и `turn` ведут на него. CHZ использует основной адрес, свой Caddy и свои тома.
+
+Рабочий каталог GAMEHUB — `/opt/gamehub`. Файлы конфигурации для этой машины лежат в
+`deploy/gamehub/shared-host`. Команды для старого сервера ниже относятся к предыдущей установке.
+
+- `cd /opt/gamehub && docker compose ps -a` показывает состояние платформы и игровых контейнеров.
+- `curl -fsS https://mygame-quiz.ru/orchestrator/games` показывает состояние «Своей игры» и «Островов» (Колонист).
+  Оркестратор запускает их при входе и останавливает пустые игры через десять минут.
+- `systemctl status gamehub-network.service gamehub-turn-cert.timer` показывает состояние адреса,
+  правил маршрутизации и обновления сертификата TURN. HAProxy различает HTTPS и TURN/TLS по имени
+  в TLS на выделенном TCP 443. Для прямого соединения открыты UDP 7882 и TCP 7883, для TURN/UDP — 3478.
+  Caddy получает сертификаты автоматически. HAProxy перечитывает обновлённый сертификат, сохраняя
+  установленные соединения.
+- `systemctl show gamehub.slice -p MemoryCurrent -p MemorySwapCurrent` показывает потребление всей
+  группы. Предел оперативной памяти группы — 350 МиБ, квота процессора — 65% одного ядра.
+- Базы `gamehub` и `cards` находятся в томе `gamehub_database`. SQLite квиза лежит в `quiz-data`,
+  медиа — в `uploads` и `quiz-uploads`. Файл `.env` на сервере хранит ключи только этой установки.
+- Выпущенные исходники хаба лежат на сервере в `/opt/gamehub/release-source.tgz`. После
+  `pnpm install --frozen-lockfile` команда `node deploy/gamehub/shared-host/build-release.mjs <абсолютный-каталог>`
+  собирает SDK, статику и серверы платформы и Колониста. Файл `quiz-web/vendor/mygame-sdk.global.js`
+  из этого выпуска должен совпадать с файлом в `/app/dist/vendor/` образа Свояка.
+  Тег `gamehub-quiz:<sha>` в `compose.yml` содержит полный Git-коммит репозитория Свояка.
+  Для воспроизведения образа из корня репозитория хаба выполните
+  `docker build --build-arg SVOYAK_REVISION=<sha> --build-arg VITE_HUB_URL=https://mygame-quiz.ru -t gamehub-quiz:<sha> deploy/svoyak`.
+  В `quiz-web/` выпуска копируется весь каталог `/app/dist/` из этого образа.
+  `release-source.tgz` собирается командой `git archive --format=tar.gz -o release-source.tgz <коммит-хаба>`.
+- Статика Колониста доступна под `/islands/`. Состояние столов хранится в томе `gamehub_islands-data`.
+  При первом выпуске выполните в `/opt/gamehub` команду `docker compose --profile games up --no-start --no-deps islands`.
+  После замены файлов Compose и Caddy пересоздайте `control`, `web` и `orchestrator`, чтобы они
+  подхватили новые маршруты. Вход в игру запускает её сервер через оркестратор.
+  Ресурсы Spellforge в `public/cards` и `cards-runtime` хранятся для будущего выпуска.
+
+## Архивная установка рядом с Leaders
 
 The server (186.246.11.239, Ubuntu 24.04) already runs **Leaders**: a `docker compose` stack
 (Caddy on 80/443, LiveKit, Postgres, Redis) plus the NestJS `leaders.service` on :3000, and a
@@ -181,7 +219,7 @@ dev-фолбэк (`ports: '8089:8089'` в `deploy/svoyak/docker-compose.yml`).
 
 Три части этой маршрутизации должны катиться **вместе** (иначе ассеты с префиксом `/svoyak/*` 404):
 Caddyfile-роут (`handle_path /svoyak/*`), сборка Свояка с `VITE_BASE_PATH=/svoyak/`, и
-`apps/hub/src/platform/games.ts`'s `path: 'svoyak'`. Первый деплой:
+`packages/shared-types/src/gameCatalog.ts`'s `path: 'svoyak'`. Первый деплой:
 
 ```sh
 # 1) Секреты и образ игры (тот же JWT_SECRET, что у платформы — см. deploy/gamehub/.env).
@@ -206,3 +244,22 @@ curl -s -o /dev/null -w "%{http_code}" localhost:8088/svoyak/vendor/mygame-sdk.g
 Обновление игры: пересобрать образ (`--no-cache`, шаг 1 выше) и
 `docker compose up -d --force-recreate` в `deploy/svoyak`. Оркестратор гасит стек после 10 минут без
 игроков (`GET /metrics` на `svoyak:8089`, путь пробы не меняется base-путём — он живёт в корне).
+## Резервный маршрут для звонков через TURN/TLS
+
+Для сети, в которой доступен только TCP 443, у GAMEHUB есть дополнительная конфигурация
+`deploy/gamehub/compose.turn.yml`. Она включает встроенный TURN LiveKit. Браузер получает
+временные учётные данные вместе с параметрами комнаты.
+
+1. Выделите для TURN локальный IP с доступным TCP 443 и направьте A-запись выбранного поддомена
+   (например, `turn.mygame-quiz.ru`) на соответствующий публичный IP. Существующий HTTPS-сервис
+   должен слушать свой адрес. Привязка `0.0.0.0:443` займёт и дополнительный адрес.
+2. Подготовьте сертификат выбранного домена. В каталоге `TURN_CERT_DIR` должны быть читаемые
+   LiveKit файлы `fullchain.pem` и `privkey.pem`. При использовании Certbot разместите там реальные
+   файлы, поскольку ссылки на каталог `archive` за пределами монтирования не разрешатся.
+   При обновлении сертификата запланируйте перезапуск LiveKit с учётом активных звонков.
+3. В окружении Compose задайте `TURN_DOMAIN`, `TURN_BIND_IP` и абсолютный `TURN_CERT_DIR`.
+   Из `deploy/gamehub` проверьте `docker compose -f docker-compose.yml -f compose.turn.yml config --quiet`.
+   При развёртывании используйте оба файла. Открытыми остаются прямые RTC-порты из `livekit.yaml`.
+4. При приёмке подключите два клиента через HTTPS. Ограничьте тестовый клиент маршрутом
+   `iceTransportPolicy: 'relay'` и проверьте входящий звук и первый кадр. В выбранной ICE-паре
+   локальный кандидат этого клиента должен иметь тип `relay` с транспортом TURN/TLS.

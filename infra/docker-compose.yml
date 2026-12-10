@@ -1,15 +1,4 @@
-# Local development infrastructure for the GAMEHUB platform (shared by every service — auth, social,
-# chat, community — not any one game).
-#   corepack pnpm infra:up      -> start in the background
-#   corepack pnpm infra:down    -> stop
-#   corepack pnpm infra:reset   -> stop and wipe volumes (fresh DB)
-#
-# Services here are infrastructure only. Application services run from the workspace
-# (tsx/vite) during development; their production images are added in Phase 10.
-# Postgres user/db/password stay 'civa' — a leftover credential name from before the platform/game
-# split, kept unchanged so it matches production's (also-unchanged, for the same reason — see
-# deploy/DEPLOY.md) DATABASE_URL default; renaming either would need a coordinated migration, not a
-# drive-by rename.
+# Local services for platform persistence and calls.
 name: gamehub-infra
 
 services:
@@ -31,6 +20,7 @@ services:
       retries: 10
 
   redis:
+    profiles: [redis]
     image: redis:7-alpine
     restart: unless-stopped
     command: ['redis-server', '--appendonly', 'yes']
@@ -45,7 +35,7 @@ services:
       retries: 10
 
   # LiveKit in dev mode: API key/secret = devkey/secret (do NOT use in production).
-  # Used by services/diplomacy (Phase 7) to mint room tokens for caucuses + the conference.
+  # The chat service issues media tokens for conversation and game-room calls.
   livekit:
     image: livekit/livekit-server:latest
     restart: unless-stopped

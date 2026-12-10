@@ -14,6 +14,7 @@ import { loadSession, freshAccessToken } from '../authClient.js';
 export type SocialStatus = 'idle' | 'connecting' | 'connected' | 'error';
 
 let socket: Socket | null = null;
+let connectionAttempt = 0;
 const emit = (type: string, payload?: unknown): void => {
   socket?.emit(type, payload ?? {});
 };
@@ -62,7 +63,7 @@ interface SocialUIState {
   getBlocked: () => Promise<social.BlockedAccount[]>;
 }
 
-export const useSocialStore = create<SocialUIState>((set) => ({
+export const useSocialStore = create<SocialUIState>((set, get) => ({
   status: 'idle',
   me: null,
   friends: [],
@@ -79,13 +80,9 @@ export const useSocialStore = create<SocialUIState>((set) => ({
       set({ status: 'error', error: 'not logged in' });
       return;
     }
-    let token: string | null;
-    try {
-      token = await freshAccessToken();
-    } catch (err) {
-      set({ status: 'error', error: String(err) });
-      return;
-    }
+    const attempt = ++connectionAttempt;
+    const token = await freshAccessToken();
+    if (attempt !== connectionAttempt) return;
     if (!token) {
       set({ status: 'error', error: 'session expired' });
       return;
@@ -96,7 +93,11 @@ export const useSocialStore = create<SocialUIState>((set) => ({
     // socket doesn't collide with chat's or the game lobby's default `/socket.io/` on a shared origin.
     socket = io(config.socialUrl, { path: '/social.io/', auth: { token }, transports: ['websocket'] });
 
-    socket.on('connect', () => set({ status: 'connected', error: null }));
+    socket.on('connect', () => {
+      set({ status: 'connected', error: null });
+      const activity = get().myActivity;
+      if (activity) emit(social.C2S.setActivity, { activity });
+    });
     socket.on('disconnect', () => set({ status: 'connecting' }));
     socket.on('connect_error', (err: Error) => set({ status: 'error', error: err.message }));
 
@@ -115,9 +116,10 @@ export const useSocialStore = create<SocialUIState>((set) => ({
   },
 
   disconnect: () => {
+    connectionAttempt++;
     socket?.close();
     socket = null;
-    set({ status: 'idle', friends: [], invites: [], myActivity: null, readKeys: [] });
+    set({ status: 'idle', me: null, error: null, friends: [], invites: [], myActivity: null, readKeys: [] });
   },
 
   addByCode: (code) =>
@@ -142,7 +144,7 @@ export const useSocialStore = create<SocialUIState>((set) => ({
   decline: (accountId) => emit(social.C2S.decline, { accountId }),
   removeFriend: (accountId) => emit(social.C2S.remove, { accountId }),
   setActivity: (activity) => {
-    emit(social.C2S.setActivity, { activity });
+    if (socket?.connected) emit(social.C2S.setActivity, { activity });
     set({ myActivity: activity });
   },
 

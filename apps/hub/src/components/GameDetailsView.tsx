@@ -1,3 +1,7 @@
+import { Clock3, History, ArrowUpRight } from 'lucide-react';
+import { GameHero } from './GameHero.js';
+import { GAMES } from '../platform/games.js';
+import { coverUrl, gameGenre } from '../platform/gameArt.js';
 import { useEffect, useState } from 'react';
 import { type GameInfo } from '../platform/games.js';
 import { formatLastPlayed, formatLastReply, formatPlaytime } from '../platform/statsFormat.js';
@@ -45,7 +49,9 @@ export const GameDetailsView = ({
   onPlay,
   activeTab,
   onTabChange,
+  onSelectGame,
 }: {
+  onSelectGame: (gameId: string) => void;
   game: GameInfo | null;
   onPlay: (g: GameInfo) => void;
   activeTab: GameDetailsTab;
@@ -72,57 +78,56 @@ export const GameDetailsView = ({
     setIsCreatingDiscussion(false);
   };
 
+  const gameId = game?.id;
   // Real per-game playtime/last-played, refreshed whenever the viewed game changes.
   useEffect(() => {
     setStat(undefined);
-    if (!game) return;
-    const gameId = game.id;
+    if (!gameId) return;
     getGameStats()
       .then((res) => setStat(res?.stats.find((s) => s.gameId === gameId) ?? null))
       .catch(() => setStat(null));
-  }, [game?.id]);
+  }, [gameId]);
 
   // Real changelog, refreshed whenever the viewed game changes.
   useEffect(() => {
     setChangelog(null);
-    if (!game) return;
-    getChangelog(game.id)
+    if (!gameId) return;
+    getChangelog(gameId)
       .then(setChangelog)
       .catch(() => {
         setChangelog([]);
         loadErrorToast('обновления');
       });
-  }, [game?.id]);
+  }, [gameId]);
 
   // Real discussion threads; reset any open thread/create-form when the viewed game changes.
   useEffect(() => {
     setThreads(null);
     resetSubViews();
-    if (!game) return;
-    getThreads(game.id)
+    if (!gameId) return;
+    getThreads(gameId)
       .then(setThreads)
       .catch(() => {
         setThreads([]);
         loadErrorToast('обсуждения');
       });
-  }, [game?.id]);
+  }, [gameId]);
 
   // Real thread detail, refreshed whenever the open thread changes.
   useEffect(() => {
     setThreadDetail(null);
-    if (!viewDiscussion || !game) return;
-    void fetchThread(game.id, viewDiscussion).then(setThreadDetail);
-  }, [viewDiscussion, game?.id]);
+    if (!viewDiscussion || !gameId) return;
+    void fetchThread(gameId, viewDiscussion).then(setThreadDetail);
+  }, [viewDiscussion, gameId]);
 
   // The caller's unlocked achievements, narrowed to this game — drives the showcase's colour/lock.
   useEffect(() => {
     setUnlockedIds(null);
-    if (!game) return;
-    const gameId = game.id;
+    if (!gameId) return;
     getAchievements()
       .then((res) => setUnlockedIds(new Set((res?.achievements ?? []).filter((a) => a.gameId === gameId).map((a) => a.achievementId))))
       .catch(() => setUnlockedIds(new Set()));
-  }, [game?.id]);
+  }, [gameId]);
 
   const handleCreateThread = async () => {
     if (!game || !newThreadTitle.trim() || !newThreadBody.trim()) return;
@@ -152,68 +157,16 @@ export const GameDetailsView = ({
     );
   }
 
-  const playable = game.status === 'playable';
+  const otherGames = GAMES.filter(other => other.id !== game.id && other.status === 'playable');
 
   return (
-    <div style={{ flex: 1, background: 'var(--c-panel-solid)', display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
+    <div className="hub-game-details">
 
-      {/* Hero Banner */}
-      <div style={{
-        height: 350,
-        position: 'relative',
-        background: `linear-gradient(to bottom, transparent 0%, var(--c-panel-solid) 100%), linear-gradient(135deg, ${game.accent}44 0%, var(--c-panel-solid) 100%)`,
-        display: 'flex',
-        alignItems: 'flex-end',
-        padding: 40
-      }}>
-        {/* Fake Logo */}
-        <div style={{ fontSize: 72, marginRight: 24, textShadow: '0 4px 16px rgba(0,0,0,0.5)' }}>{game.emoji}</div>
-        <div>
-          <h1 style={{ fontSize: 48, fontWeight: 800, margin: 0, color: 'var(--c-text-primary)', textShadow: '0 4px 16px rgba(0,0,0,0.5)' }}>{game.name}</h1>
-        </div>
-      </div>
-
-      {/* Action Bar */}
-      <div style={{ padding: '0 40px', marginTop: -20, display: 'flex', gap: 24, alignItems: 'center', position: 'relative', zIndex: 10 }}>
-
-        {playable ? (
-          <button
-            onClick={() => onPlay(game)}
-            style={{
-              background: 'linear-gradient(to right, var(--c-accent) 0%, var(--c-accent-muted) 60%)',
-              border: 'none',
-              borderRadius: 4,
-              padding: '12px 48px',
-              color: '#fff',
-              fontSize: '20px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
-              transition: 'transform 0.1s'
-            }}
-            onMouseDown={(e) => e.currentTarget.style.transform = 'scale(0.98)'}
-            onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}
-            onMouseOut={(e) => e.currentTarget.style.transform = 'scale(1)'}
-          >
-            ИГРАТЬ
-          </button>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <button
-              disabled
-              className="hub-btn"
-              style={{ padding: '12px 32px', fontSize: '20px' }}
-            >
-              {game.status === 'maintenance' ? 'НЕДОСТУПНО' : 'СКОРО ВЫЙДЕТ'}
-            </button>
-            {game.note && (
-              <div style={{ fontSize: '12px', color: 'var(--c-text-muted)', maxWidth: 280 }}>{game.note}</div>
-            )}
-          </div>
-        )}
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ fontSize: '11px', color: 'var(--c-text-muted)', textTransform: 'uppercase' }}>ПОСЛЕДНИЙ ЗАПУСК</div>
+      <GameHero game={game} onPlay={onPlay} />
+      <div className="hub-game-stats">
+        <div className="hub-game-stat">
+          <History aria-hidden="true" size={17} />
+          <span className="hub-stat-label">Последний запуск</span>
           {stat === undefined ? (
             <div className="hub-skeleton" style={{ height: 14, width: 90 }} />
           ) : (
@@ -221,8 +174,9 @@ export const GameDetailsView = ({
           )}
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ fontSize: '11px', color: 'var(--c-text-muted)', textTransform: 'uppercase' }}>ВРЕМЯ В ИГРЕ</div>
+        <div className="hub-game-stat">
+          <Clock3 aria-hidden="true" size={17} />
+          <span className="hub-stat-label">Время в игре</span>
           {stat === undefined ? (
             <div className="hub-skeleton" style={{ height: 14, width: 60 }} />
           ) : (
@@ -232,40 +186,32 @@ export const GameDetailsView = ({
       </div>
 
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: 32, padding: '24px 40px 0 40px', borderBottom: '1px solid var(--c-panel-border)' }}>
+      <div className="hub-detail-tabs">
         {(
           [
-            { id: 'changelog', label: 'Ченжлог' },
+            { id: 'changelog', label: 'Обзор' },
             { id: 'discussions', label: 'Обсуждения' },
           ] satisfies { id: GameDetailsTab; label: string }[]
         ).map((tab) => (
-          <div
+          <button type="button" aria-pressed={activeTab === tab.id}
             key={tab.id}
             onClick={() => {
               onTabChange(tab.id);
               resetSubViews();
             }}
-            style={{
-              fontSize: '13px',
-              color: activeTab === tab.id ? 'var(--c-text-primary)' : 'var(--c-text-muted)',
-              paddingBottom: 8,
-              borderBottom: activeTab === tab.id ? '3px solid var(--c-accent)' : '3px solid transparent',
-              cursor: 'pointer',
-              fontWeight: activeTab === tab.id ? 600 : 400
-            }}
           >
             {tab.label}
-          </div>
+          </button>
         ))}
       </div>
 
       {/* Content Body */}
-      <div style={{ padding: 40, display: 'flex', gap: 40, flex: 1, flexDirection: 'column' }}>
+      <div key={activeTab} className="hub-detail-motion hub-detail-body">
 
         {activeTab === 'changelog' && (
-          <div style={{ display: 'flex', gap: 40 }}>
+          <div className="hub-overview-grid">
             <div style={{ flex: 2 }}>
-              <h2 style={{ fontSize: '16px', fontWeight: 600, color: 'var(--c-text-primary)', marginBottom: 16 }}>АКТИВНОСТЬ И ОБНОВЛЕНИЯ</h2>
+              <h2 className="hub-section-heading">Обновления</h2>
               {changelog === null ? (
                 <SkeletonRows count={3} height={40} />
               ) : changelog.length === 0 ? (
@@ -289,7 +235,7 @@ export const GameDetailsView = ({
 
             <div style={{ flex: 1 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 16 }}>
-                <h2 style={{ fontSize: '16px', fontWeight: 600, color: 'var(--c-text-primary)' }}>ДОСТИЖЕНИЯ</h2>
+                <h2 className="hub-section-heading">Достижения</h2>
                 {gameDefs.length > 0 && unlockedIds && (
                   <span style={{ color: 'var(--c-text-muted)', fontSize: '13px' }}>
                     {gameDefs.filter((d) => unlockedIds.has(d.achievementId)).length} из {gameDefs.length}
@@ -311,6 +257,20 @@ export const GameDetailsView = ({
           </div>
         )}
 
+        {activeTab === 'changelog' && otherGames.length > 0 && (
+          <section>
+            <h2 className="hub-section-heading">Ещё в библиотеке</h2>
+            <div className="hub-related">
+              {otherGames.map(other => (
+                <button key={other.id} className="hub-related-game" onClick={() => onSelectGame(other.id)}>
+                  <img src={coverUrl(other.id)} alt="" loading="lazy" />
+                  <span><small>{gameGenre(other)}</small><strong>{other.name}</strong></span>
+                  <ArrowUpRight size={18} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         {activeTab === 'discussions' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

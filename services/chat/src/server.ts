@@ -654,15 +654,16 @@ export const createChatServer = (deps: ChatDeps): ChatServer => {
       }
     }
 
-    const guard = (fn: () => void): void => {
+    const guard = (fn: () => void, failureAck?: (res: chat.CallAck) => void): void => {
       try {
         fn();
       } catch (err) {
-        if (err instanceof ContractError) socket.emit(chat.S2C.error, err.toProtocol());
-        else {
+        const error = err instanceof ContractError ? err.toProtocol() : { code: 'internal', message: 'internal error' };
+        if (!(err instanceof ContractError)) {
           deps.logger.error('handler', { err: String(err) });
-          socket.emit(chat.S2C.error, { code: 'internal', message: 'internal error' });
         }
+        socket.emit(chat.S2C.error, error);
+        if (typeof failureAck === 'function') failureAck({ ok: false, error: error.message });
       }
     };
 
@@ -916,7 +917,7 @@ export const createChatServer = (deps: ChatDeps): ChatServer => {
         emitToEveryone(ringTargets, chat.S2C.callRing, payload);
         emitCallState(conversationId);
         if (typeof ack === 'function') ack({ ok: true });
-      }),
+      }, ack),
     );
 
     socket.on(chat.C2S.callAccept, (raw, ack?: (res: chat.CallAck) => void) =>
@@ -935,7 +936,7 @@ export const createChatServer = (deps: ChatDeps): ChatServer => {
         emitToEveryone([...call.participantIds], chat.S2C.callAccepted, payload);
         emitCallState(conversationId);
         if (typeof ack === 'function') ack({ ok: true });
-      }),
+      }, ack),
     );
 
     // Declining doesn't unilaterally end the call (a group call goes on for whoever's already
@@ -951,13 +952,10 @@ export const createChatServer = (deps: ChatDeps): ChatServer => {
           throw new ContractError('forbidden', 'not a participant of this conversation');
         }
         const call = activeCalls.get(conversationId);
-        if (call) {
-          call.ringingIds.delete(accountId);
-          disarmRingTimerIfIdle(call);
-        }
-        const payload: chat.CallParticipantEvent = { conversationId, accountId };
-        const others = deps.store.participantsOf(conversationId).filter((p) => p !== accountId);
-        emitToEveryone(others, chat.S2C.callDeclined, payload);
+        if (!call?.ringingIds.delete(accountId)) return;
+        disarmRingTimerIfIdle(call);
+        const payload: chat.CallParticipantEvent = { conversationId, accountId, remainingRinging: call.ringingIds.size };
+        emitToEveryone(deps.store.participantsOf(conversationId), chat.S2C.callDeclined, payload);
       }),
     );
 
