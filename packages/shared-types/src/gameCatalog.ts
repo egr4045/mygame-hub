@@ -80,7 +80,7 @@ export const gameCatalog: readonly GameInfo[] = [
     id: 'twilight',
     name: 'Сумеречная борьба',
     tagline: 'Дуэль США и СССР. Классическая кампания и Берлинский кризис.',
-    status: 'unavailable',
+    status: 'playable',
     accent: '#a8543e',
     emoji: '🌐',
     path: 'twilight',

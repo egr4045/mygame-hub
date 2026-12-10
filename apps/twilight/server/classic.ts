@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { localizeClassic } from './localizeClassic';
 import type { Projection, Side, Step } from '../src/types';
 
-const binary = fileURLToPath(
+export const classicEnginePath = process.env.TWILIGHT_ENGINE ?? fileURLToPath(
   new URL(
     '../engine/target/release/gamehub-twilight' + (process.platform === 'win32' ? '.exe' : ''),
     import.meta.url,
@@ -18,7 +18,7 @@ export function classic(
 ): Promise<Projection> {
   return new Promise((resolve, reject) => {
     const child = execFile(
-      binary,
+      classicEnginePath,
       [],
       { windowsHide: true, timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
       (err, output, detail) => {

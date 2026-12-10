@@ -1,6 +1,6 @@
 # GAMEHUB gateway (launcher origin), inside the `web` container on :8088. One origin fronts the SPA,
 # auth, social, chat, community, the orchestrator, the on-demand game lobby, and any path-routed
-# game (e.g. /example-game/*) вЂ” all reached over `gamehub-net`.
+# game (e.g. /example-game/*) РІР‚вЂќ all reached over `gamehub-net`.
 {
 	admin off
 	auto_https off
@@ -8,6 +8,27 @@
 
 :8088 {
 	encode gzip
+
+	@twilightEntry {
+		method GET HEAD
+		path /twilight/ /twilight/api/*
+	}
+	forward_auth @twilightEntry orchestrator:8090 {
+		method POST
+		uri /games/twilight/enter?
+		header_up X-Forwarded-Uri /twilight/
+	}
+	redir /twilight /twilight/?{query} 308
+	handle_path /twilight/* {
+		@twilightAPI path /api/* /metrics
+		handle @twilightAPI {
+			reverse_proxy twilight:5230
+		}
+		handle {
+			root * /srv/twilight
+			file_server
+		}
+	}
 
 	redir /islands /islands/ 308
 	handle_path /islands/* {
@@ -26,22 +47,22 @@
 		reverse_proxy auth:8081
 	}
 
-	# Friends/presence (Socket.io, custom path вЂ” see services/social/src/server.ts for why it isn't
+	# Friends/presence (Socket.io, custom path РІР‚вЂќ see services/social/src/server.ts for why it isn't
 	# the default /socket.io/).
 	@social path /social.io/* /invite/*
 	handle @social {
 		reverse_proxy social:8083
 	}
 
-	# DMs/groups (Socket.io, custom path вЂ” see services/chat/src/server.ts).
+	# DMs/groups (Socket.io, custom path РІР‚вЂќ see services/chat/src/server.ts).
 	handle /chat.io/* {
 		reverse_proxy chat:8084
 	}
 
-	# LiveKit call endpoints (plain HTTP, same chat container вЂ” see services/chat/src/server.ts):
+	# LiveKit call endpoints (plain HTTP, same chat container РІР‚вЂќ see services/chat/src/server.ts):
 	# /chat/call/token (conversation), /room-token (game room), /bind, /unbind. Must be a prefix
 	# match: an exact `handle /chat/call/token` left room-token and bind falling through to the SPA
-	# static handler below, which answered POST with 405 вЂ” game-room voice could never connect.
+	# static handler below, which answered POST with 405 РІР‚вЂќ game-room voice could never connect.
 	handle /chat/call/* {
 		reverse_proxy chat:8084
 	}
@@ -66,17 +87,17 @@
 		reverse_proxy orchestrator:8090
 	}
 
-	# LiveKit signaling (WebSocket) for chat voice/video calls вЂ” proxying works here because this is
+	# LiveKit signaling (WebSocket) for chat voice/video calls РІР‚вЂќ proxying works here because this is
 	# just the signaling handshake (HTTP upgrade), not the actual RTC media (that's UDP/TCP, can't go
-	# through Caddy вЂ” see docker-compose.yml's `livekit` service for those ports). Deliberately NOT
-	# named /livekit/* вЂ” Leaders' own Caddy (a different, do-not-touch product on this shared server)
+	# through Caddy РІР‚вЂќ see docker-compose.yml's `livekit` service for those ports). Deliberately NOT
+	# named /livekit/* РІР‚вЂќ Leaders' own Caddy (a different, do-not-touch product on this shared server)
 	# already claims that exact path for its own LiveKit instance; colliding with it would break
 	# Leaders, not just this feature.
 	handle_path /gamehub-livekit/* {
 		reverse_proxy livekit:7880
 	}
 
-	@unavailable path /cards /cards/* /cards-io /cards-io/* /socket.io /socket.io/* /civa /civa/* /leaders /leaders/* /twilight /twilight/* /example-game /example-game/*
+	@unavailable path /cards /cards/* /cards-io /cards-io/* /socket.io /socket.io/* /civa /civa/* /leaders /leaders/* /example-game /example-game/*
 	handle @unavailable {
 		respond 404
 	}
@@ -104,9 +125,9 @@
 	# SPA static with history fallback.
 	handle {
 		root * /srv/www
-		# Vite emits content-hashed files under /assets/ вЂ” cache them forever so returning from a game
+		# Vite emits content-hashed files under /assets/ РІР‚вЂќ cache them forever so returning from a game
 		# (a full page reload) serves the JS/CSS bundle from disk cache with no revalidation round-trip.
-		# A deploy changes the hash в†’ a new URL, so this can't serve stale code. index.html keeps
+		# A deploy changes the hash РІвЂ вЂ™ a new URL, so this can't serve stale code. index.html keeps
 		# Caddy's default Etag revalidation, so new asset hashes are picked up immediately after a deploy.
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { freshAccessToken, mygame } from '@mygame/sdk';
+import { mygame } from '@mygame/sdk';
+import { requestRoom, roomLink, trackTablePresence } from './network';
+import { RoomVoice } from './RoomVoice';
 import { Training, readCourse } from './Training';
 import { Rules } from './Rules';
 import { Table } from './Table';
@@ -12,45 +14,6 @@ const hub =
   (import.meta.env.DEV ? `http://${location.hostname}:5180` : location.origin);
 const root = createRoot(document.getElementById('root')!);
 const invited = new URL(location.href).searchParams.get('join')?.trim().toUpperCase() ?? '';
-const guestKey = 'twilight.guest';
-function guestToken() {
-  let token = localStorage.getItem(guestKey);
-  if (!token) {
-    token =
-      'guest.' +
-      Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
-        n.toString(16).padStart(2, '0'),
-      ).join('');
-    localStorage.setItem(guestKey, token);
-  }
-  return token;
-}
-async function request(
-  path: string,
-  data?: object,
-  signal?: AbortSignal,
-): Promise<RoomView | null> {
-  const accountToken = mygame.auth.getToken();
-  const send = (token: string) =>
-    fetch(import.meta.env.BASE_URL + 'api/rooms' + path, {
-      method: data ? 'POST' : 'GET',
-      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      ...(data ? { body: JSON.stringify(data) } : {}),
-      ...(signal ? { signal } : {}),
-    }).catch((error: unknown) => {
-      if (signal?.aborted) throw error;
-      throw new Error('Не удалось связаться с игровым столом. Проверьте соединение.');
-    });
-  let res = await send(accountToken ?? guestToken());
-  if (res.status === 401 && accountToken) {
-    const refreshed = await freshAccessToken();
-    if (refreshed) res = await send(refreshed);
-  }
-  if (res.status === 204) return null;
-  const payload = await res.json();
-  if (!res.ok) throw new Error(payload.error ?? 'Не удалось открыть стол');
-  return payload as RoomView;
-}
 const modes = {
   classic: {
     title: 'Классическая кампания',
@@ -102,31 +65,35 @@ function App() {
     url.searchParams.set('join', next.code);
     history.replaceState(null, '', url);
   }
-  async function act(path: string, data: object) {
+  async function act(path: string, data: object, signal?: AbortSignal) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setError('');
     try {
-      const next = await request(path, data);
-      if (next) enter(next);
+      const next = await requestRoom(path, data, signal);
+      if (next && !signal?.aborted) enter(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Ошибка соединения');
+      if (!signal?.aborted) setError(e instanceof Error ? e.message : 'Ошибка соединения');
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
+  useEffect(trackTablePresence, []);
   useEffect(() => {
-    // A bookmarked table reopens only for an existing participant. Guests arriving by invite join explicitly.
-    if (!/^[0-9A-F]{10}$/.test(invited) || new URL(location.href).searchParams.has('spectate'))
+    if (!invited) return;
+    if (!/^[0-9A-F]{10}$/.test(invited)) {
+      setError('Некорректный код стола.');
       return;
+    }
+    if (new URL(location.href).searchParams.has('spectate')) {
+      setCode('');
+      setError('Этот стол рассчитан на двух игроков. Режим наблюдателя недоступен.');
+      return;
+    }
     const ctrl = new AbortController();
-    void request('/' + invited, undefined, ctrl.signal)
-      .then((r) => {
-        if (r && !ctrl.signal.aborted) enter(r);
-      })
-      .catch(() => {});
+    void act('/' + invited, { action: 'join' }, ctrl.signal);
     return () => ctrl.abort();
     // Initial navigation only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -139,7 +106,7 @@ function App() {
       if (active || lock.current) return;
       active = true;
       try {
-        const next = await request(
+        const next = await requestRoom(
           '/' + boardCode + '?since=' + boardRevision,
           undefined,
           ctrl.signal,
@@ -181,7 +148,8 @@ function App() {
   }
   async function copy() {
     try {
-      await navigator.clipboard.writeText(location.href);
+      if (!boardCode) return;
+      await navigator.clipboard.writeText(roomLink(boardCode));
       setCopied(true);
     } catch {
       setError('Можно скопировать ссылку из адресной строки или передать код стола.');
@@ -212,6 +180,7 @@ function App() {
           </a>
         )}
       </nav>
+      {boardCode && account && <RoomVoice key={boardCode} code={boardCode} waiting={waiting} />}
       {error && (
         <div role="alert" className="error">
           {error}{' '}

@@ -129,6 +129,25 @@ services:
     volumes: [./services:/srv:ro, islands-data:/home/node]
     mem_limit: 95m
 
+  twilight:
+    <<: *runtime
+    profiles: [games]
+    restart: "no"
+    image: node@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+    user: node
+    read_only: true
+    command: [node, /srv/twilight.mjs]
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=48
+      PORT: '5230'
+      JWT_ISSUER: gamehub
+      JWT_SECRET: ${JWT_SECRET:?}
+      TWILIGHT_DATA: /home/node/rooms
+      TWILIGHT_ENGINE: /srv/gamehub-twilight
+    volumes: [./services:/srv:ro, twilight-data:/home/node]
+    mem_limit: 110m
+
   cards:
     <<: *runtime
     profiles: [games]
@@ -197,4 +216,5 @@ networks:
 volumes:
   database:
   islands-data:
+  twilight-data:
   web-config:

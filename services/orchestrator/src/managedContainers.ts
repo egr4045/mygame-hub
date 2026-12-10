@@ -3,7 +3,7 @@ import type { GameManifest } from './manifest.js';
 
 /** The shared host pre-creates these game containers. The private control endpoint can only
  * start/stop those containers. Availability comes from the game's own metrics endpoint. */
-export const managedGameIds = new Set(['svoyak', 'islands']);
+export const managedGameIds = new Set(['svoyak', 'islands', 'twilight']);
 
 export function managedContainers(controlUrl: string): ContainerRuntime {
   async function change(game: GameManifest, action: 'start' | 'stop'): Promise<void> {

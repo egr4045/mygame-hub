@@ -38,10 +38,38 @@ ENV NODE_ENV=production
 WORKDIR /app/apps/islands
 CMD ["pnpm", "start"]
 
+FROM rust:1-alpine AS twilight-engine
+RUN apk add --no-cache musl-dev
+WORKDIR /engine
+COPY apps/twilight/engine .
+RUN cargo build --locked --release
+
+FROM base AS twilightbuild
+WORKDIR /app/apps/twilight
+ENV VITE_BASE_PATH=/twilight/
+RUN pnpm exec vite build --configLoader runner
+RUN node <<'JS'
+const fromVite = require('node:module').createRequire(require.resolve('vite/package.json'));
+fromVite('esbuild').buildSync({
+  entryPoints: ['server/start.ts'], outfile: 'twilight.mjs',
+  bundle: true, platform: 'node', target: 'node22', format: 'esm',
+});
+JS
+
+FROM node:22-alpine AS twilight
+WORKDIR /srv
+COPY --from=twilightbuild /app/apps/twilight/twilight.mjs /srv/twilight.mjs
+COPY --from=twilight-engine /engine/target/release/gamehub-twilight /usr/local/bin/gamehub-twilight
+ENV NODE_ENV=production
+ENV TWILIGHT_ENGINE=/usr/local/bin/gamehub-twilight
+USER node
+CMD ["node", "/srv/twilight.mjs"]
+
 # --- Static web + self-contained reverse proxy (one origin for web + auth/social/chat/community + lobby) ---
 FROM caddy:2-alpine AS web
 COPY --from=webbuild /app/apps/hub/dist /srv/www
 COPY --from=islands /app/apps/islands/dist /srv/islands
+COPY --from=twilightbuild /app/apps/twilight/dist /srv/twilight
 COPY deploy/gamehub/Caddyfile /etc/caddy/Caddyfile
 
 # --- Static file server for the example game. No reverse proxy needed on its own port: reached via

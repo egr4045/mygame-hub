@@ -16,5 +16,6 @@ docker build --network=host --target exampleweb --build-arg VITE_BASE_PATH=/exam
 docker build --network=host --target adminweb --build-arg VITE_BASE_PATH=/admin/ -t gamehub-admin:latest .
 # On-demand games (their own images):
 docker build --network=host --target islands -t gamehub-islands:latest .
+docker build --network=host --target twilight -t gamehub-twilight:latest .
 docker build --network=host -t svoyak:latest deploy/svoyak
-echo "Built gamehub-service / gamehub-web / gamehub-orchestrator / gamehub-examplegame / gamehub-admin / gamehub-islands / svoyak (latest)"
+echo "Built gamehub-service / gamehub-web / gamehub-orchestrator / gamehub-examplegame / gamehub-admin / gamehub-islands / gamehub-twilight / svoyak (latest)"

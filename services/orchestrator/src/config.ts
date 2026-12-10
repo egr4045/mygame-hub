@@ -17,6 +17,14 @@ export interface ServiceConfig {
 /** Game registry from env. Add a game = one entry here (+ its compose). */
 const defaultGames = (): GameManifest[] => [
   {
+    id: 'twilight',
+    name: 'Сумеречная борьба',
+    composeDir: process.env.TWILIGHT_GAME_DIR ?? '/root/gamehub/deploy/twilight',
+    composeProject: 'twilight-game',
+    activityUrl: process.env.TWILIGHT_ACTIVITY_URL ?? 'http://twilight:5230/metrics',
+    idleMs: 10 * 60 * 1000,
+  },
+  {
     id: 'islands',
     name: 'Острова',
     composeDir: process.env.ISLANDS_GAME_DIR ?? '/root/gamehub/deploy/islands',

@@ -6,17 +6,18 @@ import { fileURLToPath } from 'node:url';
 import { trainingApi } from './server/training';
 import { roomApi } from './server/rooms';
 
-function install({ middlewares }: { middlewares: Connect.Server }) {
-  middlewares.use(trainingApi);
+function install({ middlewares, config }: { middlewares: Connect.Server; config: { base: string } }) {
+  middlewares.use(config.base, trainingApi);
   middlewares.use(
+    config.base,
     roomApi(
       process.env.TWILIGHT_DATA ?? join(homedir(), '.mygame', 'twilight'),
       process.env.JWT_SECRET ?? 'dev-only-change-me',
     ),
   );
 }
-export default defineConfig({
-  base: process.env.VITE_BASE_PATH ?? '/',
+export default defineConfig(({ mode }) => ({
+  base: process.env.VITE_BASE_PATH ?? (mode === 'production' ? '/twilight/' : '/'),
   plugins: [
     react(),
     { name: 'twilight-room-api', configureServer: install, configurePreviewServer: install },
@@ -34,4 +35,4 @@ export default defineConfig({
       '@mygame/sdk': fileURLToPath(new URL('../../packages/sdk/src/index.ts', import.meta.url)),
     },
   },
-});
+}));

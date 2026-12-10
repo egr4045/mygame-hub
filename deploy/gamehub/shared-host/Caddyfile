@@ -34,7 +34,7 @@
 		uri /games/svoyak/enter?
 		header_up X-Forwarded-Uri /svoyak/
 	}
-	@unavailable path /cards /cards/* /cards-io /cards-io/* /socket.io /socket.io/* /civa /civa/* /leaders /leaders/* /twilight /twilight/* /example-game /example-game/*
+	@unavailable path /cards /cards/* /cards-io /cards-io/* /socket.io /socket.io/* /civa /civa/* /leaders /leaders/* /example-game /example-game/*
 	handle @unavailable {
 		respond 404
 	}
@@ -51,6 +51,27 @@
 	handle_path /svoyak/* {
 		reverse_proxy svoyak:8089
 	}
+	@twilightEntry {
+		method GET HEAD
+		path /twilight/ /twilight/api/*
+	}
+	forward_auth @twilightEntry orchestrator:8090 {
+		method POST
+		uri /games/twilight/enter?
+		header_up X-Forwarded-Uri /twilight/
+	}
+	redir /twilight /twilight/?{query} 308
+	handle_path /twilight/* {
+		@twilightAPI path /api/* /metrics
+		handle @twilightAPI {
+			reverse_proxy twilight:5230
+		}
+		handle {
+			root * /srv/twilight
+			file_server
+		}
+	}
+
 	redir /islands /islands/ 308
 	handle_path /islands/* {
 		@table path /api/* /metrics

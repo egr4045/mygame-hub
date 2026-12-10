@@ -21,5 +21,7 @@
 	import game svoyak stop
 	import game islands start
 	import game islands stop
+	import game twilight start
+	import game twilight stop
 	respond 404
 }

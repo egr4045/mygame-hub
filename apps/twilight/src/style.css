@@ -412,6 +412,15 @@ footer {
   max-width: 650px;
   margin: 65px auto 110px;
 }
+.roomVoice {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 8px 0;
+  font-size: 13px;
+}
 .waiting h1,
 .tableTitle h1 {
   font-size: clamp(38px, 5vw, 68px);

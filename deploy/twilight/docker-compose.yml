@@ -1,0 +1,18 @@
+services:
+  twilight:
+    image: gamehub-twilight:latest
+    environment:
+      PORT: '5230'
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET for GAMEHUB}
+      JWT_ISSUER: ${JWT_ISSUER:-gamehub}
+      TWILIGHT_DATA: /home/node/rooms
+    volumes: [twilight-data:/home/node]
+    networks: [gamehub-net]
+    restart: unless-stopped
+    logging:
+      options: {max-size: '10m', max-file: '3'}
+volumes:
+  twilight-data:
+networks:
+  gamehub-net:
+    external: true

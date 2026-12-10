@@ -59,6 +59,7 @@ export function roomApi(dir: string, secret: string) {
     refreshTtl: '30d',
   });
   const cache = new Map<string, { revision: number; projection: Projection }>();
+  const activePlayers = new Map<string, number>();
   const path = (code: string) => join(dir, code + '.json');
   const read = (code: string): Room => JSON.parse(readFileSync(path(code), 'utf8')) as Room;
   const compute = (r: Room) =>
@@ -97,16 +98,23 @@ export function roomApi(dir: string, secret: string) {
   }
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    if (!url.pathname.startsWith('/api/')) return next();
     const send = (status: number, data?: unknown) => {
       res.writeHead(status, {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-store',
       });
-      res.end(data === undefined ? undefined : JSON.stringify(data));
+      res.end(req.method === 'HEAD' || data === undefined ? undefined : JSON.stringify(data));
     };
+    if (url.pathname === '/metrics') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(405);
+      const cutoff = Date.now() - 65_000;
+      for (const [id, seen] of activePlayers) if (seen < cutoff) activePlayers.delete(id);
+      return send(200, { players: activePlayers.size });
+    }
+    if (url.pathname !== '/api/presence' && url.pathname !== '/api/rooms' &&
+        !url.pathname.startsWith('/api/rooms/')) return next();
     try {
-      const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
+      const token = /^Bearer (\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? '';
       let seat: Seat;
       if (/^guest\.[a-f0-9]{64}$/.test(token)) {
         const id = createHash('sha256').update(token).digest('hex');
@@ -119,6 +127,11 @@ export function roomApi(dir: string, secret: string) {
         } catch {
           throw new HttpError(401, 'Сессия истекла. Войдите через хаб ещё раз.');
         }
+      }
+      if (url.pathname === '/api/presence') {
+        if (req.method !== 'GET') return send(405);
+        activePlayers.set(seat.id, Date.now());
+        return send(204);
       }
       const data = req.method === 'POST' ? await body(req) : {};
       if (req.method === 'POST' && url.pathname === '/api/rooms') {
@@ -145,6 +158,7 @@ export function roomApi(dir: string, secret: string) {
         room.seats[side] = seat;
         if (room.bot) room.seats[room.bot] = { id: 'bot', name: 'Компьютер' };
         save(room, full(room) ? await compute(room) : undefined);
+        activePlayers.set(seat.id, Date.now());
         send(201, await snapshot(room, side));
         return;
       }
@@ -171,6 +185,7 @@ export function roomApi(dir: string, secret: string) {
       } else if (req.method !== 'GET' && !(req.method === 'POST' && data.action === 'join')) {
         throw new HttpError(400, 'Неизвестное действие');
       }
+      activePlayers.set(seat.id, Date.now());
       if (req.method === 'GET' && url.searchParams.get('since') === String(r.revision)) {
         send(204);
         return;

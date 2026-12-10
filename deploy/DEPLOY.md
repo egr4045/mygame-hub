@@ -10,7 +10,7 @@
 `deploy/gamehub/shared-host`. Команды для старого сервера ниже относятся к предыдущей установке.
 
 - `cd /opt/gamehub && docker compose ps -a` показывает состояние платформы и игровых контейнеров.
-- `curl -fsS https://mygame-quiz.ru/orchestrator/games` показывает состояние «Своей игры» и «Островов» (Колонист).
+- `curl -fsS https://mygame-quiz.ru/orchestrator/games` показывает состояние «Своей игры», «Островов» (Колонист) и «Сумеречной борьбы».
   Оркестратор запускает их при входе и останавливает пустые игры через десять минут.
 - `systemctl status gamehub-network.service gamehub-turn-cert.timer` показывает состояние адреса,
   правил маршрутизации и обновления сертификата TURN. HAProxy различает HTTPS и TURN/TLS по имени
@@ -23,18 +23,29 @@
   медиа — в `uploads` и `quiz-uploads`. Файл `.env` на сервере хранит ключи только этой установки.
 - Выпущенные исходники хаба лежат на сервере в `/opt/gamehub/release-source.tgz`. После
   `pnpm install --frozen-lockfile` команда `node deploy/gamehub/shared-host/build-release.mjs <абсолютный-каталог>`
-  собирает SDK, статику и серверы платформы и Колониста. Файл `quiz-web/vendor/mygame-sdk.global.js`
-  из этого выпуска должен совпадать с файлом в `/app/dist/vendor/` образа Свояка.
+  собирает SDK, статику и серверы платформы и встроенных игр. Клиент Свояка читает SDK из
+  подключённого каталога `/opt/gamehub/quiz-web/vendor/`. Туда устанавливается
+  `quiz-web/vendor/mygame-sdk.global.js` из выпуска хаба. Отдельно запущенный образ
+  Свояка может содержать предыдущую версию SDK.
   Тег `gamehub-quiz:<sha>` в `compose.yml` содержит полный Git-коммит репозитория Свояка.
   Для воспроизведения образа из корня репозитория хаба выполните
   `docker build --build-arg SVOYAK_REVISION=<sha> --build-arg VITE_HUB_URL=https://mygame-quiz.ru -t gamehub-quiz:<sha> deploy/svoyak`.
-  В `quiz-web/` выпуска копируется весь каталог `/app/dist/` из этого образа.
+  Когда меняется клиент Свояка, сначала скопируйте в `quiz-web/` каталог `/app/dist/`
+  из этого образа, затем установите SDK текущего выпуска хаба.
   `release-source.tgz` собирается командой `git archive --format=tar.gz -o release-source.tgz <коммит-хаба>`.
 - Статика Колониста доступна под `/islands/`. Состояние столов хранится в томе `gamehub_islands-data`.
   При первом выпуске выполните в `/opt/gamehub` команду `docker compose --profile games up --no-start --no-deps islands`.
   После замены файлов Compose и Caddy пересоздайте `control`, `web` и `orchestrator`, чтобы они
   подхватили новые маршруты. Вход в игру запускает её сервер через оркестратор.
   Ресурсы Spellforge в `public/cards` и `cards-runtime` хранятся для будущего выпуска.
+- Клиент «Сумеречной борьбы» и иллюстрации лежат в `public/twilight`. Игровой процесс получает
+  `services/twilight.mjs`, исполняемый файл `services/gamehub-twilight` с правами `0755`
+  и отдельный том `gamehub_twilight-data` для сохранений. Скрипту выпуска нужен Rust с целью
+  `x86_64-unknown-linux-musl` или путь к готовому бинарнику для этой цели в
+  `TWILIGHT_ENGINE_BINARY`. Инструкции, карты и начальные позиции включены в выпуск.
+  После установки файлов выполните `docker compose --profile games up --no-start --no-deps twilight`
+  в `/opt/gamehub`. Открытие `/twilight/`, в том числе со ссылкой на урок или комнату,
+  запускает процесс. Число активных игроков возвращает `/twilight/metrics`.
 
 ## Архивная установка рядом с Leaders
 
