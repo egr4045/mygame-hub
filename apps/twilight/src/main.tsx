@@ -180,7 +180,7 @@ function App() {
           </a>
         )}
       </nav>
-      {boardCode && account && <RoomVoice key={boardCode} code={boardCode} waiting={waiting} />}
+      {boardCode && account && <RoomVoice key={'voice-' + boardCode} code={boardCode} waiting={waiting} />}
       {error && (
         <div role="alert" className="error">
           {error}{' '}
